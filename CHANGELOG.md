@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.0 (2026-12-08)
+
+- New: **kills and drops**. Under a creature you or your group killed: how many times, how many of those corpses you looted, and the three items they held most often, each with how often. Each item's name and share are in the item's quality color. On by default; `/trail kills off` (or Show kills and drops on the Loot tab) turns them off. Learned from your own kills and loot: Pick Pocket, chests and containers are left out.
+- New: **Numbers from** all characters or this character. Everything learned is now noted for all your characters together and for each one apart, and the lines show the one you pick (`/trail numbers all`, `/trail numbers character`). What was learned before this version counts for all characters. Forget clears what is shown: with all characters, everything; with this character, its own.
+- New: **Settings for** all characters or this character only, at the top of the settings window (`/trail profile all`, `/trail profile character`). This character gives the character you are playing its own settings, starting as a copy of the shared ones. Reset puts back only the settings in use.
+- The gatherer lines' shares are now in the item's quality color too.
+- The Gatherer tab is now the Loot tab. The settings window is a little taller (500 instead of 470). The hint beside the switch moved into the switch's tooltip, to make room for Settings for.
+- Fixed: a gathering cast whose loot came while learning was off could make the next corpse you looted count as that gathering.
+
 ## 1.0.0 (2026-12-08)
 
 First release.

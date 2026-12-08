@@ -6,14 +6,16 @@
 -- Open it by clicking the minimap button or with /trail.
 --
 --   above the tabs  the switch: "Following: ON" or "OFF" (as the minimap
---                   button's right-click), and the version
+--                   button's right-click); "Settings for": all characters, or
+--                   this character only; and the version
 --   Following       how it follows (stick, glide, stay), where it sits (a 3 x 3
 --                   picker round the cursor, flipping at the screen's edges,
 --                   the distance), which tooltips, in combat, the minimap button
 --   Look            the preset, and your own colors: background and border,
 --                   each with its opacity
---   Gatherer        the gatherer lines, learning from your loot, what has been
---                   learned so far, and Forget
+--   Loot            the kill lines and the gatherer lines, learning from your
+--                   loot and whose numbers they show, what has been learned so
+--                   far, and Forget
 --   the bottom bar  what it does now, and a box to point at to try it
 --
 -- It is built from the game's newer templates (portrait frame, tab system,
@@ -25,7 +27,7 @@ local _, ns = ...
 local Options = {}
 ns.Options = Options
 
-local WIDTH, HEIGHT = 540, 470
+local WIDTH, HEIGHT = 540, 500 -- (470 before 1.1.0; taller for the kill lines' rows)
 local INSET_TOP, INSET_BOTTOM = 60, 26 -- the inset's place in the window (ButtonFrameTemplate)
 -- The icon in the window's portrait: left, right, top, bottom. The opening (x 2
 -- to 60, y 0 to 58 of the 62 px picture) shows the icon from 3% to 97%.
@@ -36,7 +38,8 @@ local CONTROL_X = 236 -- where a row's control starts, from the page's left
 local SLIDER_WIDTH = 200
 local CELL, GAP = 14, 3 -- the side picker's squares
 local PICKER_ROW = 3 * CELL + 2 * GAP + 8
-local TABS = { "Following", "Look", "Gatherer" }
+local TABS = { "Following", "Look", "Loot" }
+local PROFILE_WIDTH = 130 -- "Settings for": All characters, This character
 local GOLD, GREY = { 1, 0.82, 0 }, { 0.5, 0.5, 0.5 }
 
 local panel, inset, buildError
@@ -535,35 +538,51 @@ local function BuildLook(page)
 end
 
 local LEARNED = {
+	{ key = "drops", label = "Creatures killed" },
 	{ key = "mobs", label = "Creatures skinned" },
 	{ key = "pools", label = "Fishing pools" },
 	{ key = "nodes", label = "Veins and herbs" },
 	{ key = "water", label = "Open water" },
 }
 
-local function BuildGatherer(page)
-	NewHeader(page, "Gatherer")
-	FlagRow(page, "Show what drops", "gatherer",
+-- What Forget clears, for its tooltip: depends on whose numbers are shown.
+local function ForgetTooltip()
+	if ns.settings.lootFrom == "character" then
+		return "Clears every number this character learned. What all your characters learned stays. It cannot be undone. Click twice."
+	end
+	return "Clears every number learned, on all your characters (each one's own numbers too). It cannot be undone. Click twice."
+end
+
+local function BuildLoot(page)
+	NewHeader(page, "On tooltips")
+	FlagRow(page, "Show kills and drops", "kills",
+		"Under a creature you or your group killed: how many times, how many of those corpses you looted, and the three items they held most often, each with how often. Names and shares in the item's quality color.")
+	FlagRow(page, "Show gatherer lines", "gatherer",
 		"Under a creature's tooltip, what it skins for; under a fishing pool's, a vein's or an herb's, what it gives. Each with how often, the three most common, from what you have gathered yourself.")
+	NewHeader(page, "Learning")
 	FlagRow(page, "Learn from my loot", "learn",
-		"Notes what your skinning, fishing, mining and herb gathering give you. The game tells addons nothing about drop rates, so this is where the numbers come from.")
+		"Notes the creatures you kill and what their corpses hold, and what your skinning, fishing, mining and herb gathering give you. The game tells addons nothing about drop rates, so this is where the numbers come from.")
+	ChoiceRow(page, "Numbers from", "lootFrom", 140,
+		"All characters: what every character of this account learned, together.\nThis character: only what the character you are playing learned itself.\n\nBoth are always kept: switching shows the other at once.")
 	NewHeader(page, "Learned so far")
 	for _, item in ipairs(LEARNED) do
-		local row = NewRow(page, item.label, "From your own loot, on every character of this account.", 22)
+		local row = NewRow(page, item.label, "From your own loot. Numbers from (above) picks whose: all your characters', or this character's.", 22)
 		row.text:SetFontObject("GameFontHighlight")
 		row.value = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
 		AtControl(row.value, row)
 		learnedRows[item.key] = row
 	end
 	page.y = page.y - 4
-	local row = NewRow(page, "Forget everything learned",
-		"Clears every number learned, on all your characters. It cannot be undone. Click twice.")
+	local row = NewRow(page, "Forget what was learned", ForgetTooltip())
+	learnedRows.forget = row
 	local forget = NewButton(row, "forget", "Forget", 120, function()
 		local now = GetTime()
 		if forgetArmedUntil and now <= forgetArmedUntil then
 			forgetArmedUntil = nil
-			if ns.Learn.Forget() then
-				ns.Print("everything learned is forgotten. Learning starts again from your next loot.")
+			local cleared, newer = ns.Learn.Forget()
+			if cleared and not newer then
+				ns.Print(ns.settings.lootFrom == "character" and "what this character learned is forgotten (all characters' numbers stay). Learning starts again from your next loot."
+					or "everything learned is forgotten, on every character. Learning starts again from your next loot.")
 			end
 		else
 			forgetArmedUntil = now + 5
@@ -577,6 +596,81 @@ local function BuildGatherer(page)
 	texts.keep:SetJustifyH("LEFT")
 	texts.keep:SetText("What is learned is kept through every update of TipTrail, and Reset leaves it alone. Only Forget clears it.")
 	page.y = page.y - 40
+end
+
+-- "Settings for": all characters, or this character only, above the tabs. The
+-- game's dropdown, or on an older client a button that switches between the two.
+local PROFILE_LABELS = { all = "All characters", character = "This character" }
+
+local function ProfileWord()
+	return ns.OwnSettings() and "character" or "all"
+end
+
+local function ChooseProfile(word)
+	if not ns.SetOwnSettings(word == "character") then
+		ns.Print("the game has not said this character's name yet. Try again in a moment.")
+	end
+end
+
+local function ProfileControl(parent)
+	local dropdown = TryFrame("DropdownButton", nil, parent, "WowStyle1DropdownTemplate")
+	if dropdown and type(dropdown.SetupMenu) == "function" and type(dropdown.GenerateMenu) == "function" then
+		dropdown:SetWidth(PROFILE_WIDTH)
+		dropdown:SetupMenu(function(_, root)
+			for _, word in ipairs({ "all", "character" }) do
+				root:CreateRadio(PROFILE_LABELS[word], function(value)
+					return ProfileWord() == value
+				end, function(value)
+					ns.Safe("options", ChooseProfile, value)
+				end, word)
+			end
+		end)
+		dropdown.refresh = function(self)
+			if not (type(self.IsMenuOpen) == "function" and self:IsMenuOpen()) then
+				self:GenerateMenu()
+			end
+		end
+		Options.modern.dropdown = true
+	else
+		if dropdown then
+			dropdown:Hide()
+		end
+		dropdown = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+		dropdown:SetSize(PROFILE_WIDTH, 22)
+		dropdown:SetScript("OnClick", function(self)
+			ClickSound()
+			ns.Safe("options", ChooseProfile, ProfileWord() == "all" and "character" or "all")
+			self:SetText(PROFILE_LABELS[ProfileWord()])
+		end)
+		dropdown.refresh = function(self)
+			self:SetText(PROFILE_LABELS[ProfileWord()])
+		end
+	end
+	controls.profile = dropdown
+	return dropdown
+end
+
+local function HideTip(self)
+	if GameTooltip:IsOwned(self) then
+		GameTooltip:Hide()
+	end
+end
+
+local function ProfileTooltip(self)
+	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+	GameTooltip:SetText("Settings for", 1, 1, 1)
+	GameTooltip:AddLine("All characters: every character on this account has the same settings: how tooltips follow, their look, the lines under them, the minimap button.", 1, 0.82, 0, true)
+	GameTooltip:AddLine("This character: " .. (ns.character and ns.Echo(ns.character) or "this character")
+		.. " keeps its own. The first time, they start as a copy of the shared ones; going back to All characters keeps them for next time.", 1, 0.82, 0, true)
+	GameTooltip:AddLine("What was learned is kept apart from this: see Numbers from on the Loot tab.", 0.6, 0.6, 0.6, true)
+	GameTooltip:Show()
+end
+
+local function MasterTooltip(self)
+	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+	GameTooltip:SetText("Following", 1, 1, 1)
+	GameTooltip:AddLine("On: tooltips follow the mouse cursor. Off: they sit in the game's corner. Right-click the minimap button does the same.", 1, 0.82, 0, true)
+	GameTooltip:Show()
 end
 
 -- ---------------------------------------------------------------------------
@@ -728,15 +822,30 @@ local function TryTooltip(box)
 	if ns.settings.enabled and ns.settings.scope == "world" then
 		GameTooltip:AddLine("This box is not in the world, so with \"Only the world\" its tooltip stays in the corner.", 0.8, 0.8, 0.8, true)
 	end
+	if ns.settings.kills then
+		for _, line in ipairs(ns.Gatherer.Lines(Options.KILL_SAMPLE)) do
+			GameTooltip:AddDoubleLine(line.left, line.right, line.lr, line.lg, line.lb, line.rr, line.rg, line.rb)
+		end
+	end
 	if ns.settings.gatherer then
 		for _, line in ipairs(ns.Gatherer.Lines(Options.SAMPLE)) do
 			GameTooltip:AddDoubleLine(line.left, line.right, line.lr, line.lg, line.lb, line.rr, line.rg, line.rb)
 		end
-		GameTooltip:AddLine("(a sample: real creatures show what you have skinned)", 0.6, 0.6, 0.6, true)
+	end
+	if ns.settings.kills or ns.settings.gatherer then
+		GameTooltip:AddLine("(a sample: real creatures show what you have killed and skinned)", 0.6, 0.6, 0.6, true)
 	end
 	GameTooltip:AddLine("Move the mouse about.", 0.8, 0.8, 0.8)
 	GameTooltip:Show()
 end
+
+-- A made-up view for the sample kill lines: an item of each common quality,
+-- to show their colors (the game's own items, by ID).
+Options.KILL_SAMPLE = {
+	kind = "drop", k = 42, n = 35, items = { [2589] = 13, [4865] = 11, [2213] = 1 },
+	names = { [2589] = { name = "Linen Cloth", quality = 1 }, [4865] = { name = "Ruined Pelt", quality = 0 },
+		[2213] = { name = "Worn Mail Belt", quality = 2 } },
+}
 
 -- A made-up view for the sample lines (the game's leathers, by item ID).
 Options.SAMPLE = {
@@ -800,18 +909,30 @@ local function Build()
 		ns.SetFlag("enabled", value)
 	end)
 	master:SetPoint("TOPLEFT", panel, "TOPLEFT", 62, -26)
+	master:SetScript("OnEnter", MasterTooltip)
+	master:SetScript("OnLeave", HideTip)
 	texts.master = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
 	texts.master:SetPoint("LEFT", master, "RIGHT", 2, 0)
-	local hint = panel:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-	hint:SetPoint("LEFT", texts.master, "RIGHT", 12, 0)
-	hint:SetText("(right-click the minimap button does the same)")
 	texts.version = panel:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
 	texts.version:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -14, -36)
 	texts.version:SetText("v" .. tostring(ns.version))
+	-- Left of the version: whose settings these are.
+	local profile = ProfileControl(panel)
+	profile:SetPoint("RIGHT", texts.version, "LEFT", -12, 0)
+	texts.profile = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+	texts.profile:SetPoint("RIGHT", profile, "LEFT", -6, 0)
+	texts.profile:SetText("Settings for")
+	local profileHover = CreateFrame("Frame", nil, panel)
+	profileHover:SetPoint("TOPLEFT", texts.profile, "TOPLEFT", -4, 6)
+	profileHover:SetPoint("BOTTOMRIGHT", texts.profile, "BOTTOMRIGHT", 4, -6)
+	profileHover:EnableMouse(true)
+	profileHover:SetScript("OnEnter", ProfileTooltip)
+	profileHover:SetScript("OnLeave", HideTip)
+	buttons.profileHover = profileHover
 
 	BuildFollowing(NewPage())
 	BuildLook(NewPage())
-	BuildGatherer(NewPage())
+	BuildLoot(NewPage())
 	BuildBottom()
 	BuildTabs()
 
@@ -851,6 +972,8 @@ local function RefreshLearned()
 	learnedRows.pools.value:SetText(t.catches > 0 and (P(t.pools, "pool", "pools") .. ", " .. P(t.catches, "catch", "catches")) or "none yet")
 	learnedRows.nodes.value:SetText(t.gathered > 0 and (P(t.nodes, "kind", "kinds") .. ", " .. P(t.gathered, "time", "times")) or "none yet")
 	learnedRows.water.value:SetText(t.water > 0 and (P(t.zones, "zone", "zones") .. ", " .. P(t.water, "catch", "catches")) or "none yet")
+	learnedRows.drops.value:SetText(t.kills > 0 and (P(t.killed, "kind", "kinds") .. ", " .. P(t.kills, "kill", "kills") .. ", " .. t.looted .. " looted") or "none yet")
+	learnedRows.forget.tooltip = ForgetTooltip()
 	local forget = buttons.forget
 	if ns.Learn.IsReadOnly() then
 		forget:SetText("Forget")
@@ -860,7 +983,7 @@ local function RefreshLearned()
 		forget:SetEnabled(true)
 	else
 		forget:SetText("Forget")
-		forget:SetEnabled(t.skins + t.catches + t.gathered + t.water > 0)
+		forget:SetEnabled(t.skins + t.catches + t.gathered + t.water + t.kills > 0)
 	end
 end
 
@@ -918,8 +1041,9 @@ end
 
 -- Every control, by its setting's key ("enabled", "mode", "side", "flip",
 -- "distance", "scope", "inCombat", "minimap", "preset", "styled", "background",
--- "backgroundOpacity", "border", "borderOpacity", "gatherer", "learn"), and the
--- buttons by name ("forget", "try", and on an older client "tab1".."tab3")
+-- "backgroundOpacity", "border", "borderOpacity", "kills", "gatherer", "learn",
+-- "lootFrom"), "profile" (Settings for), and the buttons by name ("forget",
+-- "try", "profileHover", and on an older client "tab1".."tab3")
 -- (for tests and diagnosis).
 function Options.Controls()
 	return controls, buttons

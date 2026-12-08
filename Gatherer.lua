@@ -1,9 +1,21 @@
 -- SPDX-License-Identifier: MIT
 -- TipTrail
--- The gatherer lines (the Gatherer preset, or "Show what drops" on its own):
--- under a creature's tooltip, what it skins for; under a fishing pool's, what
--- it gives; under a vein's or an herb's, the same. Each with how often, from
--- your own loot (Learn.lua), the three most common only:
+-- The lines under things in the world, from your own loot (Learn.lua):
+--
+-- The kill lines ("Show kills and drops"): under a creature you or your group
+-- killed, how often, and the three items its corpses held most often, out of
+-- the corpses you looted. Each item's name and its share in the item's
+-- quality color (grey, white, green, blue, purple):
+--
+--   Kills                    42, 35 looted
+--     Linen Cloth                 38%
+--     Torn Wolf Pelt              31%
+--     Gnarled Short Staff          3%
+--
+-- The gatherer lines (the Gatherer preset, or "Show gatherer lines" on its
+-- own): under a creature's tooltip, what it skins for; under a fishing pool's,
+-- what it gives; under a vein's or an herb's, the same. Each with how often,
+-- the three most common only, in the same colors:
 --
 --   Skinning                 23 skins
 --     Light Leather               72%
@@ -25,7 +37,7 @@ ns.Gatherer = Gatherer
 
 local TOP = 3 -- items shown
 local BEAST = 1 -- the creature type the game gives beasts (UnitCreatureType's second answer)
-local TITLE = { skin = "Skinning", fish = "Fishing", mine = "Mining", herb = "Herbalism" }
+local TITLE = { skin = "Skinning", fish = "Fishing", mine = "Mining", herb = "Herbalism", drop = "Kills" }
 local COUNT = {
 	skin = { "skin", "skins" }, fish = { "catch", "catches" },
 	mine = { "time mined", "times mined" }, herb = { "time picked", "times picked" },
@@ -87,25 +99,35 @@ local function ItemText(id, view)
 	return name, info.quality
 end
 
--- The lines for a view (Learn.ForMob / ForObject), or the "not skinned yet" line.
+-- The lines for a view (Learn.ForMob / ForObject / ForKills), or the "not
+-- skinned yet" line. The items' names and shares are in the item's quality
+-- color (white when the quality is not known).
 function Gatherer.Lines(view)
 	local lines = {}
 	if not view then
 		lines[1] = { left = TITLE.skin, right = "not skinned yet", lr = 1, lg = 0.82, lb = 0, rr = 0.6, rg = 0.6, rb = 0.6 }
 		return lines
 	end
-	local count = ns.Learn.Plural(view.n, COUNT[view.kind][1], COUNT[view.kind][2])
+	local count
+	if view.kind == "drop" then
+		count = tostring(view.k) .. ", " .. (view.n > 0 and (view.n .. " looted") or "none looted")
+	else
+		count = ns.Learn.Plural(view.n, COUNT[view.kind][1], COUNT[view.kind][2])
+	end
 	if view.similar then
 		count = count .. " of similar (level " .. view.similar[1] .. " to " .. view.similar[2] .. ")"
 	end
 	lines[1] = { left = TITLE[view.kind], right = count, lr = 1, lg = 0.82, lb = 0, rr = 0.6, rg = 0.6, rb = 0.6 }
+	if view.n < 1 then
+		return lines
+	end
 	for _, item in ipairs(Top(view)) do
 		local text, quality = ItemText(item.id, view)
 		local r, g, b = 1, 1, 1
 		if quality then
 			r, g, b = QualityColor(quality)
 		end
-		lines[#lines + 1] = { left = "  " .. text, right = Share(item.times, view.n), lr = r, lg = g, lb = b, rr = 1, rg = 1, rb = 1 }
+		lines[#lines + 1] = { left = "  " .. text, right = Share(item.times, view.n), lr = r, lg = g, lb = b, rr = r, rg = g, rb = b }
 	end
 	return lines
 end
@@ -122,11 +144,25 @@ end
 -- ---------------------------------------------------------------------------
 
 -- The lines for a creature, by its GUID and (when the game has it) its unit
--- token; nil when there is nothing to say.
+-- token: its kills (with "Show kills and drops"), then what it skins for (with
+-- the gatherer lines); nil when there is nothing to say.
 function Gatherer.ForUnit(guid, unit)
 	local kind, id = ns.Learn.ParseGUID(guid)
 	if (kind ~= "Creature" and kind ~= "Vehicle") or not id then
 		return nil
+	end
+	local lines = {}
+	local function Append(more)
+		for _, line in ipairs(more) do
+			lines[#lines + 1] = line
+		end
+	end
+	local s = ns.settings
+	if s.kills then
+		local kills = ns.Learn.ForKills(id)
+		if kills then
+			Append(Gatherer.Lines(kills))
+		end
 	end
 	local level, ctype
 	if unit then
@@ -134,18 +170,19 @@ function Gatherer.ForUnit(guid, unit)
 		ctype = ns.Plain(select(2, ns.Call(UnitCreatureType, unit)))
 		ns.Learn.NoteMob(id, level, ctype)
 	end
-	local view = ns.Learn.ForMob(id, level, ctype)
-	if view then
-		return Gatherer.Lines(view)
+	if s.gatherer then
+		local view = ns.Learn.ForMob(id, level, ctype)
+		if view then
+			Append(Gatherer.Lines(view))
+		elseif ctype == BEAST then
+			Append(Gatherer.Lines(nil))
+		end
 	end
-	if ctype == BEAST then
-		return Gatherer.Lines(nil)
-	end
-	return nil
+	return #lines > 0 and lines or nil
 end
 
 local function OnUnit(tooltip, data)
-	if tooltip ~= GameTooltip or not ns.settings or not ns.settings.gatherer then
+	if tooltip ~= GameTooltip or not ns.settings or not (ns.settings.gatherer or ns.settings.kills) then
 		return
 	end
 	local unit = ns.Text(select(2, ns.Call(tooltip.GetUnit, tooltip)))
@@ -258,7 +295,7 @@ end
 
 function Gatherer.DebugLine()
 	local o = lastObject
-	return string.format("lines %s, added to %d tooltips, hooked by %s. Last world object: %s.",
-		ns.settings.gatherer and "on" or "off", added, hooked,
+	return string.format("gatherer lines %s, kill lines %s, added to %d tooltips, hooked by %s. Last world object: %s.",
+		ns.settings.gatherer and "on" or "off", ns.settings.kills and "on" or "off", added, hooked,
 		o and string.format("\"%s\"%s%s", tostring(o.name), o.entry and (" #" .. o.entry) or "", o.guid and " (with GUID)" or " (no GUID)") or "none yet")
 end

@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: TipTrail
-## Notes: Your tooltips follow the mouse cursor instead of sitting in the corner. Stick, glide or stay; pick the side, the distance and the colors. The Gatherer preset shows what creatures skin for and what pools, veins and herbs give, learned from your own loot.
-## Version: 1.0.0
+## Notes: Your tooltips follow the mouse cursor instead of sitting in the corner. Stick, glide or stay; pick the side, the distance and the colors. Creatures show how often you killed them and their most common drops; the Gatherer preset shows what creatures skin for and what pools, veins and herbs give. All learned from your own loot.
+## Version: 1.1.0
 ## Author: AntleredOak
 ## X-License: MIT
 ## IconTexture: Interface\AddOns\TipTrail\Media\TipTrail

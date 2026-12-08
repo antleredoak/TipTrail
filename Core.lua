@@ -9,8 +9,10 @@
 --                 them with the cursor
 --   Look.lua      the tooltip's background and border colors, and the presets
 --   Learn.lua     notes what your skinning, fishing, mining and herb gathering
---                 give you, in saved data no update or reset clears
---   Gatherer.lua  the lines under creatures, pools, veins and herbs
+--                 give you, and the creatures you kill and what their corpses
+--                 hold, in saved data no update or reset clears
+--   Gatherer.lua  the lines under creatures, pools, veins and herbs: kills and
+--                 drops, and what gathering gives
 --   Options.lua   the settings window
 
 local ADDON_NAME, ns = ...
@@ -183,11 +185,16 @@ end)
 -- the same table, so nothing anyone has set or learned is lost by an update.
 --   settings       how tooltips follow (enabled, mode, side, flip, distance,
 --                  scope, inCombat), how they look (preset, styled,
---                  background, border) and the gatherer lines (gatherer, learn)
---   learned        what skinning, fishing, mining and herbs gave you: see
---                  Learn.lua. Never cleared by an update or by /trail reset;
---                  only by "Forget" (in the window, or /trail forget yes).
+--                  background, border), the lines under creatures and objects
+--                  (gatherer, kills), learning (learn) and whose numbers they
+--                  show (lootFrom)
+--   learned        what your loot was on all your characters: see Learn.lua.
+--                  Never cleared by an update or by /trail reset; only by
+--                  "Forget" (in the window, or /trail forget yes).
 --   minimap        the minimap button: angle (degrees round the minimap), hide
+--   characters     ["Name - Realm"] = { own, settings, minimap, learned }: a
+--                  character's own settings (see "Settings for all characters,
+--                  or this character only" below) and what it learned itself
 --   welcomed       the one-time chat line has been shown
 --   leatrixWarned  the note about Leatrix Plus has been shown (cleared when
 --                  Leatrix Plus no longer moves tooltips, so it can come back)
@@ -209,8 +216,10 @@ ns.DEFAULTS = {
 	styled = false, -- own colors (false: the game's own look)
 	background = { 0.02, 0.02, 0.03, 0.92 }, -- red, green, blue, opacity (0 to 1)
 	border = { 0.4, 0.4, 0.42, 1 },
-	gatherer = false, -- the lines under creatures, pools, veins and herbs
-	learn = true, -- note what skinning, fishing, mining and herbs give you
+	gatherer = false, -- the lines under creatures, pools, veins and herbs: what gathering gives
+	kills = true, -- the lines under creatures: how often killed, and the three most common drops
+	learn = true, -- note what your kills, skinning, fishing, mining and herbs give you
+	lootFrom = "all", -- whose numbers the lines show: one of ns.CHOICES.lootFrom
 }
 local COLOR_KEYS = { background = true, border = true }
 
@@ -251,6 +260,13 @@ ns.CHOICES = {
 		words = { "all", "world" },
 		labels = { all = "Every tooltip that would sit in the corner", world = "Only things in the world (players, creatures, objects)" },
 		short = { all = "Every corner tooltip", world = "Only the world" },
+	},
+	-- Whose numbers the kill and gatherer lines show.
+	--   all        what all your characters learned
+	--   character  what this character learned itself
+	lootFrom = {
+		words = { "all", "character" },
+		labels = { all = "All characters", character = "This character" },
 	},
 	-- The presets (Look.lua), and "custom" for settings that match none of them.
 	preset = {
@@ -305,17 +321,19 @@ local function CleanColor(value)
 	return out
 end
 
-local function InitDB()
-	if type(TipTrailDB) ~= "table" then
-		TipTrailDB = {}
-	end
-	local db = TipTrailDB
-	for _, key in ipairs({ "settings", "minimap", "errors" }) do
-		if type(db[key]) ~= "table" then
-			db[key] = {}
+-- The keys of one set of settings: the shared ones at the top of TipTrailDB,
+-- or a character's own in TipTrailDB.characters.
+local PROFILE_KEYS = { "settings", "minimap" }
+
+-- One set of settings made sound: every setting there, of the right kind,
+-- one of its choices, within its limits; the minimap button's place.
+local function RepairProfile(p)
+	for _, key in ipairs(PROFILE_KEYS) do
+		if type(p[key]) ~= "table" then
+			p[key] = {}
 		end
 	end
-	local s = db.settings
+	local s = p.settings
 	for key in pairs(s) do
 		if ns.DEFAULTS[key] == nil then
 			s[key] = nil
@@ -338,19 +356,150 @@ local function InitDB()
 		s.distance = ns.DEFAULTS.distance
 	end
 	s.distance = math.max(limit[1], math.min(limit[2], math.floor(s.distance + 0.5)))
-	if not Finite(db.minimap.angle) then
-		db.minimap.angle = DEFAULT_ANGLE
+	if not Finite(p.minimap.angle) then
+		p.minimap.angle = DEFAULT_ANGLE
 	end
-	db.minimap.hide = db.minimap.hide == true
+	p.minimap.hide = p.minimap.hide == true
+	-- The preset is whichever one the settings match (they may have been changed by hand).
+	s.preset = ns.Look.MatchPreset(s)
+end
+
+-- A copy of a saved value, tables and all (a character's own settings start as
+-- a copy of the shared ones, and must not share tables with them: the colors).
+local function Copy(value)
+	if type(value) ~= "table" then
+		return value
+	end
+	local out = {}
+	for k, v in pairs(value) do
+		out[k] = Copy(v)
+	end
+	return out
+end
+
+local function CopyProfile(from, to)
+	for _, key in ipairs(PROFILE_KEYS) do
+		to[key] = Copy(from[key])
+	end
+end
+
+-- The characters' entries, named "Name - Realm", each with
+--   own       true while that character uses its own settings
+--   settings, minimap   its own (kept when it goes back to the shared ones)
+--   learned   what it learned itself (Learn.lua)
+-- Keys this version does not know are left alone.
+local function RepairCharacters(db)
+	if type(db.characters) ~= "table" then
+		db.characters = {}
+	end
+	local characters = db.characters
+	for name, entry in pairs(characters) do
+		if type(name) ~= "string" or name == "" or type(entry) ~= "table" then
+			characters[name] = nil
+		else
+			entry.own = entry.own == true or nil
+			if type(entry.settings) == "table" or entry.own then
+				-- Its own settings: in use, or kept. Own, but lost (a damaged
+				-- file): it starts again from the shared ones.
+				if type(entry.settings) ~= "table" then
+					CopyProfile(db, entry)
+				end
+				RepairProfile(entry)
+			else
+				entry.minimap = nil
+			end
+			if next(entry) == nil then
+				characters[name] = nil
+			end
+		end
+	end
+end
+
+local function InitDB()
+	if type(TipTrailDB) ~= "table" then
+		TipTrailDB = {}
+	end
+	local db = TipTrailDB
+	if type(db.errors) ~= "table" then
+		db.errors = {}
+	end
 	db.welcomed = db.welcomed == true or nil
 	db.leatrixWarned = db.leatrixWarned == true or nil
 	db.schema = SCHEMA
 	ns.db = db
-	ns.settings = s
+	RepairProfile(db)
+	RepairCharacters(db)
 	-- What was learned: repaired entry by entry, never cleared (Learn.lua).
 	ns.Learn.Init(db)
-	-- The preset is whichever one the settings match (they may have been changed by hand).
-	s.preset = ns.Look.MatchPreset(s)
+	ns.UseProfile()
+end
+
+-- ---------------------------------------------------------------------------
+-- Settings for all characters, or this character only
+-- ---------------------------------------------------------------------------
+-- The settings at the top of TipTrailDB (settings, minimap) are shared by
+-- every character on the account. A character can have its own instead, in
+-- TipTrailDB.characters["Name - Realm"]. The first time it takes them, they
+-- start as a copy of the shared ones, so nothing changes on screen until
+-- something is changed; going back to the shared ones keeps its own for next
+-- time. ns.profile is the set in use (TipTrailDB itself, or the character's
+-- entry), and ns.settings its settings. (What was learned is kept for all
+-- characters and for each one apart, whichever settings are in use: see
+-- Learn.lua.)
+
+-- This character's name and realm ("Name - Realm"), or nil while the game has
+-- not said them yet.
+local function CharacterKey()
+	local name = ns.Text(ns.Call(UnitName, "player"))
+	local realm = ns.Text(ns.Call(GetRealmName))
+	if not name or name == "" or not realm or realm == "" then
+		return nil
+	end
+	return name .. " - " .. realm
+end
+
+-- Points ns.profile and ns.settings at the settings in use, the minimap button
+-- at its place in them, and learning at this character's own numbers.
+function ns.UseProfile()
+	local db = ns.db
+	local known = ns.character
+	ns.character = ns.character or CharacterKey()
+	local entry = ns.character and db.characters[ns.character]
+	if ns.character and not known then
+		if not entry then
+			entry = {}
+			db.characters[ns.character] = entry
+		end
+		ns.Learn.UseCharacter(entry)
+	end
+	if entry and entry.own and type(entry.settings) == "table" then
+		ns.profile = entry
+	else
+		ns.profile = db
+	end
+	ns.settings = ns.profile.settings
+	local button = ns.button
+	if button then
+		button.settings = ns.profile.minimap
+		ns.MinimapButton.Place(button)
+		ns.MinimapButton.SetShown(button, not ns.profile.minimap.hide)
+	end
+end
+
+-- Whether this character uses its own settings.
+function ns.OwnSettings()
+	return ns.profile ~= nil and ns.profile ~= ns.db
+end
+
+-- How many characters have their own settings in use (for /trail debug).
+function ns.CountOwnSettings()
+	local n = 0
+	for _, entry in pairs(ns.db.characters) do
+		if entry.own then
+			n = n + 1
+		end
+	end
+	return n
 end
 
 -- One line saying what the tooltips do now, for chat and the minimap tooltip.
@@ -410,8 +559,8 @@ local function LookChanged()
 	Changed("look")
 end
 
--- On / off settings: enabled, flip, inCombat, styled, gatherer, learn.
-local FLAGS = { enabled = "follow", flip = "follow", inCombat = "follow", styled = "look", gatherer = "look", learn = "learn" }
+-- On / off settings: enabled, flip, inCombat, styled, gatherer, kills, learn.
+local FLAGS = { enabled = "follow", flip = "follow", inCombat = "follow", styled = "look", gatherer = "look", kills = "learn", learn = "learn" }
 function ns.SetFlag(key, value)
 	if not FLAGS[key] then
 		return false
@@ -425,18 +574,44 @@ function ns.SetFlag(key, value)
 	return true
 end
 
--- Choices: mode, side, scope. Returns false for a word that is not one of them.
+-- Choices: mode, side, scope, lootFrom. Returns false for a word that is not one of them.
 function ns.SetChoice(key, word)
 	if key == "preset" then
 		return ns.SetPreset(word)
 	end
-	if key ~= "mode" and key ~= "side" and key ~= "scope" then
+	if key ~= "mode" and key ~= "side" and key ~= "scope" and key ~= "lootFrom" then
 		return false
 	end
 	if not ns.IsChoice(key, word) then
 		return false
 	end
 	ns.settings[key] = word
+	Changed(key == "lootFrom" and "learn" or nil)
+	return true
+end
+
+-- Settings for all characters (own false) or this character only (own true).
+-- The first time a character takes its own, they start as a copy of the
+-- shared ones; going back keeps its own for next time. False while the game
+-- has not said the character's name.
+function ns.SetOwnSettings(own)
+	if not ns.character then
+		ns.UseProfile()
+	end
+	local key = ns.character
+	if not key then
+		return false
+	end
+	local entry = ns.db.characters[key]
+	if own then
+		if type(entry.settings) ~= "table" then
+			CopyProfile(ns.db, entry)
+		end
+		entry.own = true
+	else
+		entry.own = nil
+	end
+	ns.UseProfile()
 	Changed()
 	return true
 end
@@ -493,18 +668,19 @@ function ns.SetMinimapShown(shown)
 	if ns.button then
 		ns.MinimapButton.SetShown(ns.button, shown)
 	else
-		ns.db.minimap.hide = not shown
+		ns.profile.minimap.hide = not shown
 	end
 	ns.Options.Refresh()
 end
 
 -- Every setting back to how it came, and the minimap button back to its first
--- place. What was learned stays: only Forget clears that.
+-- place. What was learned stays: only Forget clears that. Only the settings in
+-- use: this character's own, or the shared ones.
 function ns.ResetSettings()
 	for key, default in pairs(ns.DEFAULTS) do
 		ns.settings[key] = COLOR_KEYS[key] and CopyColor(default) or default
 	end
-	ns.db.minimap.angle = DEFAULT_ANGLE
+	ns.profile.minimap.angle = DEFAULT_ANGLE
 	if ns.button then
 		ns.MinimapButton.Place(ns.button)
 	end
@@ -594,7 +770,7 @@ local function CreateButton()
 	ns.button = ns.MinimapButton.Create({
 		name = ns.BUTTON_NAME,
 		label = ns.title,
-		settings = ns.db.minimap,
+		settings = ns.profile.minimap,
 		defaultAngle = DEFAULT_ANGLE,
 		icon = ns.ICON,
 		onClick = function(mouseButton)
@@ -654,9 +830,31 @@ end)
 ns.On("PLAYER_LOGIN", function()
 	if not ns.db then
 		Init()
+	elseif not ns.character then
+		ns.UseProfile() -- the character's name was not known yet when the settings were read
 	end
 	CreateButton()
 	started = true
+	if not ns.character then
+		-- The game had not said the character's name yet: it is asked again
+		-- every 2 seconds for a minute, and its own settings and numbers
+		-- taken once it answers.
+		local tries = 0
+		local function Ask()
+			tries = tries + 1
+			ns.UseProfile()
+			if ns.character then
+				Changed()
+			elseif tries < 30 then
+				C_Timer.After(2, function()
+					ns.Safe("character", Ask)
+				end)
+			end
+		end
+		C_Timer.After(2, function()
+			ns.Safe("character", Ask)
+		end)
+	end
 	if not ns.db.welcomed then
 		ns.db.welcomed = true
 		C_Timer.After(5, function()
@@ -702,12 +900,53 @@ local function PrintHelp()
 	print("  " .. Y("/trail look on") .. " or " .. Y("off") .. " - your own colors, or the game's")
 	print("  " .. Y("/trail background #rrggbb") .. ", " .. Y("/trail background opacity <0 to 100>") .. " - the background's color and opacity")
 	print("  " .. Y("/trail border #rrggbb") .. ", " .. Y("/trail border opacity <0 to 100>") .. " - the border's")
+	print("  " .. Y("/trail kills on") .. " or " .. Y("off") .. " - under a creature's tooltip, how often you killed it and its three most common drops")
 	print("  " .. Y("/trail gatherer on") .. " or " .. Y("off") .. " - what creatures skin for and what pools, veins and herbs give, under their tooltips")
-	print("  " .. Y("/trail learn on") .. " or " .. Y("off") .. " - note what your skinning, fishing, mining and herbs give you")
+	print("  " .. Y("/trail learn on") .. " or " .. Y("off") .. " - note what your kills, skinning, fishing, mining and herbs give you")
+	print("  " .. Y("/trail numbers all") .. " or " .. Y("character") .. " - the lines show what all your characters learned, or this one alone")
 	print("  " .. Y("/trail learned") .. " - what has been learned so far; " .. Y("/trail forget") .. " clears it")
+	print("  " .. Y("/trail profile all") .. " or " .. Y("character") .. " - settings shared by all your characters, or this character's own")
 	print("  " .. Y("/trail minimap on") .. " or " .. Y("off") .. " - show or hide the minimap button")
 	print("  " .. Y("/trail status") .. " - the current settings; " .. Y("/trail debug") .. " - what to send when something is wrong")
 	print("  " .. Y("/trail reset") .. " - every setting back to how it came (what was learned stays)")
+end
+
+-- Whose settings are in use, in one line.
+local function ProfileLine()
+	if ns.OwnSettings() then
+		return "Settings: this character's own (" .. Echo(ns.character) .. ")."
+	end
+	return "Settings: shared by all characters."
+end
+
+-- /trail profile and /trail numbers: the words for "all characters" and "this character".
+local WHOSE_WORDS = {
+	all = "all", allcharacters = "all", shared = "all", account = "all", everyone = "all",
+	character = "character", thischaracter = "character", char = "character", me = "character", own = "character", mine = "character",
+}
+local function ReadWhose(text)
+	return WHOSE_WORDS[string.lower(string.gsub(text or "", "[%s%-_]", ""))]
+end
+
+local function HandleProfile(rest)
+	local word = ReadWhose(rest)
+	if not word then
+		ns.Print(ProfileLine() .. " Use " .. Y("/trail profile character") .. " to give this character its own, or "
+			.. Y("/trail profile all") .. " to share them with all your characters.")
+		return
+	end
+	local had = ns.OwnSettings()
+	if not ns.SetOwnSettings(word == "character") then
+		ns.Print("the game has not said this character's name yet. Try again in a moment.")
+		return
+	end
+	if word == "character" then
+		ns.Print("this character (" .. Echo(ns.character) .. ") has its own settings" .. (had and "" or ", starting from the shared ones")
+			.. ". Changes now leave your other characters alone; " .. Y("/trail profile all") .. " goes back to the shared ones.")
+	else
+		ns.Print("this character uses the settings shared by all characters" .. (had and (". Its own are kept for "
+			.. Y("/trail profile character") .. ".") or "."))
+	end
 end
 
 local function PrintStatus()
@@ -719,8 +958,10 @@ local function PrintStatus()
 	print("  Preset: " .. ns.Label("preset", s.preset) .. ". Own colors: " .. OnOff(s.styled)
 		.. (s.styled and (" (background " .. Hex(s.background) .. " at " .. Percent(s.background[4]) .. ", border " .. Hex(s.border)
 			.. " at " .. Percent(s.border[4]) .. ")") or ""))
-	print("  Gatherer lines: " .. OnOff(s.gatherer) .. "; learning from your loot: " .. OnOff(s.learn) .. ". " .. ns.Learn.Summary())
-	print("  Minimap button: " .. OnOff(not ns.db.minimap.hide))
+	print("  Kill lines: " .. OnOff(s.kills) .. "; gatherer lines: " .. OnOff(s.gatherer) .. "; learning from your loot: " .. OnOff(s.learn)
+		.. "; numbers from " .. ns.Learn.ShownWhose() .. ". " .. ns.Learn.Summary())
+	print("  " .. ProfileLine() .. " (" .. Y("/trail profile") .. ")")
+	print("  Minimap button: " .. OnOff(not ns.profile.minimap.hide))
 	if ns.LeatrixMovesTooltips() then
 		print("  |cffff8020Leatrix Plus is moving world tooltips too; for those it wins.|r")
 	end
@@ -730,6 +971,8 @@ local function PrintDebug()
 	local s = ns.settings
 	ns.Print("debug, version " .. ns.version .. ". Following " .. OnOff(s.enabled) .. ", now " .. ns.Follow.Count()
 		.. " following; world hook " .. OnOff(ns.Follow.HasWorldHook()) .. "; in combat " .. OnOff(InCombatLockdown() == true) .. ".")
+	print(string.format("  %s Character: %s; %d with their own settings.", ProfileLine(), Echo(ns.character or "not known yet"),
+		ns.CountOwnSettings()))
 	print("  Look: " .. Echo(ns.Look.DebugLine()))
 	print("  Gatherer: " .. Echo(ns.Gatherer.DebugLine()))
 	for _, line in ipairs(ns.Learn.DebugLines()) do
@@ -905,29 +1148,53 @@ local function HandleSlash(msg)
 		end
 		ns.SetFlag("learn", value)
 		ns.Print("learning from your loot: " .. OnOff(value) .. (value and "." or ". What was learned so far is kept."))
+	elseif command == "kills" or command == "kill" then
+		local value = ReadOnOff(rest)
+		if value == nil then
+			ns.Print("the kill lines are " .. OnOff(ns.settings.kills) .. ". Use " .. Y("/trail kills on") .. " or " .. Y("off") .. ".")
+			return
+		end
+		ns.SetFlag("kills", value)
+		ns.Print("kill lines: " .. OnOff(value) .. (value and ". Point at a creature you have killed to see them." or "."))
+	elseif command == "numbers" or command == "from" then
+		local word = ReadWhose(rest)
+		if not word then
+			ns.Print("the lines show what " .. ns.Learn.ShownWhose() .. " learned. Use " .. Y("/trail numbers all") .. " or "
+				.. Y("/trail numbers character") .. ".")
+			return
+		end
+		ns.SetChoice("lootFrom", word)
+		ns.Print("the lines show what " .. ns.Learn.ShownWhose() .. " learned. " .. ns.Learn.Summary())
+	elseif command == "profile" or command == "profiles" then
+		HandleProfile(rest)
 	elseif command == "learned" then
 		ns.Print(ns.Learn.Summary())
 	elseif command == "forget" then
+		local mine = ns.settings.lootFrom == "character"
 		if string.lower(rest) ~= "yes" then
-			ns.Print(ns.Learn.Summary() .. " To forget all of it (it cannot be undone), type " .. Y("/trail forget yes") .. ".")
+			ns.Print(ns.Learn.Summary() .. (mine and " To forget what this character learned (all characters' numbers stay; it cannot be undone), type "
+				or " To forget all of it, on every character (it cannot be undone), type ") .. Y("/trail forget yes") .. ".")
 			return
 		end
-		if ns.Learn.Forget() then
-			ns.Print("everything learned is forgotten. Learning starts again from your next loot.")
+		local cleared, newer = ns.Learn.Forget()
+		if newer then
+			ns.Print((cleared and "the rest is forgotten, but what " or "what ") .. "was learned was saved by a newer TipTrail, so this version leaves it alone. Update TipTrail to change it.")
 		else
-			ns.Print("what was learned was saved by a newer TipTrail, so this version leaves it alone. Update TipTrail to change it.")
+			ns.Print((mine and "what this character learned is forgotten (all characters' numbers stay)."
+				or "everything learned is forgotten, on every character.") .. " Learning starts again from your next loot.")
 		end
 	elseif command == "minimap" then
 		local value = ReadOnOff(rest)
 		if value == nil then
-			ns.Print("the minimap button is " .. OnOff(not ns.db.minimap.hide) .. ". Use " .. Y("/trail minimap on") .. " or " .. Y("off") .. ".")
+			ns.Print("the minimap button is " .. OnOff(not ns.profile.minimap.hide) .. ". Use " .. Y("/trail minimap on") .. " or " .. Y("off") .. ".")
 			return
 		end
 		ns.SetMinimapShown(value)
 		ns.Print("minimap button: " .. OnOff(value) .. (value and "." or ". " .. Y("/trail") .. " still opens the settings."))
 	elseif command == "reset" then
 		ns.ResetSettings()
-		ns.Print("every setting is back to how it came: " .. ns.Describe() .. ". What was learned is kept.")
+		ns.Print("every setting is back to how it came: " .. ns.Describe() .. ". What was learned is kept."
+			.. (ns.OwnSettings() and " (This character's own settings; the shared ones are as they were.)" or ""))
 	else
 		ns.Print("unknown command \"" .. Echo(command) .. "\".")
 		PrintHelp()
