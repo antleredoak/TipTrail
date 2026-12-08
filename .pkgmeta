@@ -1,0 +1,14 @@
+package-as: TipTrail
+
+# CurseForge's packager (started by the repository's webhook when a release tag is pushed) uses this file as each
+# file's changelog on CurseForge, instead of a list of commits.
+manual-changelog:
+    filename: CHANGELOG.md
+    markup-type: markdown
+
+# Not part of the game package. (Files and folders whose names start with a dot, .github and .luacheckrc among them,
+# are always left out by the packager, and by tools/package.py.)
+ignore:
+    - tests
+    - docs
+    - tools
