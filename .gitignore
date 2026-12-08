@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.pyc
+
+# Built packages and test output
+*.zip
+/dist/
+/.release/
+globals.json
+
+# Editors and systems
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
