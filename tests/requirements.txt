@@ -1,0 +1,5 @@
+# The test tools, pinned: make_textures.py --check compares the icon byte for byte, and other versions of Pillow or
+# NumPy may round a pixel differently.
+lupa==2.8
+pillow==13.0.0
+numpy==2.5.3

@@ -1,0 +1,233 @@
+# SPDX-License-Identifier: MIT
+#
+# The same file in every one of AntleredOak's addon repositories: the addon's name is read from its .toc.
+#
+# main changes only through pull requests (a ruleset on the repository asks for these checks to pass first).
+#
+# A pull request into main: the tests, the game package (the zip players install) tested again unzipped, and the
+# mutation tests. When the pull request raises "## Version:" in the .toc and the tests pass, an alpha goes out: the
+# tag "vX.Y.Z-alpha.N" is pushed, CurseForge builds an alpha file from it, and a comment on the pull request says
+# how to get it. Try the alpha, then merge.
+#
+# A merge into main: the same tests again, then, when the .toc version has no release yet, the tag "vX.Y.Z" is pushed
+# (CurseForge builds the release from it) and a GitHub release is made with the zip, its notes taken from CHANGELOG.md.
+# So to release: raise "## Version:" in the .toc, add a "## X.Y.Z (date)" entry to CHANGELOG.md, open a pull
+# request, try its alpha, merge.
+#
+# Tags are pushed with git, not made by a release, because a pushed tag is what sends the repository's webhooks a push
+# event: CurseForge's packager (a webhook on this repository) builds and uploads its own file from each pushed tag
+# with .pkgmeta's settings. A tag with "alpha" in its name becomes an alpha file, any other tag a release.
+name: Build and release
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  test:
+    name: Tests and package
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      addon: ${{ steps.package.outputs.addon }}
+      version: ${{ steps.package.outputs.version }}
+      results: ${{ steps.summary.outputs.results }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          luacheck: "true"
+      - name: Scenarios
+        run: python tests/run.py --addon . --ui "$UI" --globals-out "$RUNNER_TEMP/globals.json" | tee "$RUNNER_TEMP/scenarios.txt"
+      - name: Soak (10,000 random steps, two seeds)
+        run: |
+          python tests/run.py --addon . --ui "$UI" soak --soak 10000 --seed 5 | tee "$RUNNER_TEMP/soak-5.txt"
+          python tests/run.py --addon . --ui "$UI" soak --soak 10000 --seed 17 | tee "$RUNNER_TEMP/soak-17.txt"
+      - name: Every name checked against the client
+        run: python tests/static.py --addon . --api "$API" --ui "$UI" --dump "$DUMP" --globals "$RUNNER_TEMP/globals.json" --shared MinimapButton.lua | tee "$RUNNER_TEMP/static.txt"
+      - name: luacheck
+        run: luacheck --no-color . | tee "$RUNNER_TEMP/luacheck.txt"
+      - name: The icon is drawn the same, byte for byte
+        run: python tests/make_textures.py --check
+      - name: Package
+        id: package
+        run: |
+          toc=$(basename ./*.toc)
+          echo "addon=${toc%.toc}" >> "$GITHUB_OUTPUT"
+          echo "version=$(python tools/package.py --version)" >> "$GITHUB_OUTPUT"
+          python tools/package.py --out dist
+      - name: Scenarios on the unzipped package
+        env:
+          ADDON: ${{ steps.package.outputs.addon }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/unzipped"
+          unzip -q dist/*.zip -d "$RUNNER_TEMP/unzipped"
+          python tests/run.py --addon "$RUNNER_TEMP/unzipped/$ADDON" --ui "$UI" | tee "$RUNNER_TEMP/unzipped.txt"
+      - name: The release notes exist
+        run: python tools/release_notes.py "${{ steps.package.outputs.version }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: dist/*.zip
+          if-no-files-found: error
+      - name: Summary
+        id: summary
+        if: always()
+        run: |
+          results=""
+          for part in scenarios soak-5 soak-17 static luacheck unzipped; do
+            file="$RUNNER_TEMP/$part.txt"
+            if [ -s "$file" ]; then
+              last=$(grep -v '^[[:space:]]*$' "$file" | tail -n 1 | sed 's/^[[:space:]]*//')
+              results="$results$part: $last; "
+              echo "- **$part**: $last" >> "$GITHUB_STEP_SUMMARY"
+              grep -E '^[[:space:]]+FAIL' "$file" | head -n 20 | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY" || true
+            fi
+          done
+          echo "results=${results%; }" >> "$GITHUB_OUTPUT"
+
+  mutations:
+    name: Mutation tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - name: Break one line at a time; the tests must notice every one
+        run: python tests/mutate.py --addon . --ui "$UI" | tee "$RUNNER_TEMP/mutations.txt"
+      - name: Summary
+        if: always()
+        run: |
+          if [ -s "$RUNNER_TEMP/mutations.txt" ]; then
+            echo "- **mutations**: $(grep -v '^[[:space:]]*$' "$RUNNER_TEMP/mutations.txt" | tail -n 1)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  alpha:
+    name: Alpha on CurseForge
+    needs: test
+    # Not for pull requests from forks: their runs may not push tags.
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ADDON: ${{ needs.test.outputs.addon }}
+      RESULTS: ${{ needs.test.outputs.results }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      PR: ${{ github.event.pull_request.number }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Does this pull request raise the version?
+        id: check
+        run: |
+          version=$(python3 tools/package.py --version)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          git fetch --quiet --depth 1 origin "$BASE_SHA"
+          base=$(git show "$BASE_SHA:$ADDON.toc" 2>/dev/null | sed -n 's/^## Version:[[:space:]]*\([^[:space:]]*\).*$/\1/p' || true)
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null; then
+            echo "go=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::v$version is released already, so no alpha, and merging releases nothing. To release, raise ## Version: in $ADDON.toc and add its CHANGELOG.md entry."
+            echo "No alpha: v$version is released already. Merging this releases nothing." >> "$GITHUB_STEP_SUMMARY"
+          elif [ -n "$base" ] && [ "$(printf '%s\n%s\n' "$base" "$version" | sort -V | tail -n 1)" != "$version" ]; then
+            echo "::error::The version goes down: main has $base, this pull request $version."
+            exit 1
+          else
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Push the alpha tag (CurseForge builds it)
+        id: tag
+        if: steps.check.outputs.go == 'true'
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          n=$(( $(git ls-remote --tags origin "refs/tags/v$VERSION-alpha.*" | grep -cv '\^{}$' || true) + 1 ))
+          while git ls-remote --exit-code --tags origin "refs/tags/v$VERSION-alpha.$n" > /dev/null; do n=$((n + 1)); done
+          tag="v$VERSION-alpha.$n"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            tag -a "$tag" -m "$ADDON $VERSION alpha $n (pull request #$PR)" "$HEAD_SHA"
+          git push origin "refs/tags/$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Alpha **$tag** pushed: CurseForge builds it in a few minutes." >> "$GITHUB_STEP_SUMMARY"
+      - name: Say so on the pull request
+        if: steps.check.outputs.go == 'true'
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          printf '%s\n' \
+            "**Alpha \`$TAG\` is out** (commit ${HEAD_SHA:0:7})." \
+            "" \
+            "- **CurseForge** builds it in a few minutes. In the CurseForge app: right-click $ADDON, *Release Type*, *Alpha*, then update. It is on the project's Files page too." \
+            "- **Or** download the zip from [this run]($RUN_URL) (*package*) and unzip it into AddOns." \
+            "" \
+            "Tests: $RESULTS." \
+            "" \
+            "Merging releases **v$VERSION** once the tests and the mutation tests pass on main." \
+            > "$RUNNER_TEMP/comment.md"
+          gh pr comment "$PR" --body-file "$RUNNER_TEMP/comment.md"
+
+  release:
+    name: Release
+    needs: [test, mutations]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ADDON: ${{ needs.test.outputs.addon }}
+      VERSION: ${{ needs.test.outputs.version }}
+      TAG: v${{ needs.test.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Released already?
+        id: check
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::$TAG is released already: nothing to do. Raise the .toc version to release again."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/download-artifact@v4
+        if: steps.check.outputs.exists == 'false'
+        with:
+          name: package
+          path: dist
+      - name: Push the tag (CurseForge packages it)
+        if: steps.check.outputs.exists == 'false'
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null; then
+            echo "::notice::$TAG is on GitHub already (a release that failed half way?): releasing from it, not pushing it again."
+          else
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              tag -a "$TAG" -m "$ADDON $VERSION" "$GITHUB_SHA"
+            git push origin "refs/tags/$TAG"
+          fi
+      - name: Publish the release
+        if: steps.check.outputs.exists == 'false'
+        run: |
+          python3 tools/release_notes.py "$VERSION" > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" "dist/$ADDON-$VERSION.zip" \
+            --title "$ADDON $VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            --verify-tag
