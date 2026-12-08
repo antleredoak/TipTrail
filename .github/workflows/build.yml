@@ -59,7 +59,7 @@ jobs:
       - name: Every name checked against the client
         run: python tests/static.py --addon . --api "$API" --ui "$UI" --dump "$DUMP" --globals "$RUNNER_TEMP/globals.json" --shared MinimapButton.lua | tee "$RUNNER_TEMP/static.txt"
       - name: luacheck
-        run: luacheck . | tee "$RUNNER_TEMP/luacheck.txt"
+        run: luacheck --no-color . | tee "$RUNNER_TEMP/luacheck.txt"
       - name: The icon is drawn the same, byte for byte
         run: python tests/make_textures.py --check
       - name: Package
