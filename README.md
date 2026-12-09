@@ -17,6 +17,15 @@ Made for **World of Warcraft: Forever** (interface 16001).
 - **In combat too**, or only out of combat.
 - **The look.** Your own background color and border color, each with its opacity, or the game's own look. Item comparisons and the tooltip of an item link clicked in chat get the same colors; items with a special style of their own keep it.
 - **Presets**: **Default** (the game's look, nothing added), **Gatherer** (the gatherer lines on an earthy tint), **Dark** (near-black and solid), **Glass** (dark and see-through). Change anything afterwards and it is **Custom**.
+- **Kills and drops.** Under a creature you or your group killed: how many times, how many of those corpses you looted, and the three items they held most often, each with how often. Each item's name and its share are in the item's quality color (grey, white, green, blue, purple):
+
+  ```
+  Kills                    42, 35 looted
+    Linen Cloth                 38%
+    Ruined Pelt                 31%
+    Worn Mail Belt               3%
+  ```
+
 - **The Gatherer lines.** Under a creature's tooltip, what it skins for; under a fishing pool's, a vein's or an herb's, what it gives. The three most common items, each with how often it came:
 
   ```
@@ -27,9 +36,11 @@ Made for **World of Warcraft: Forever** (interface 16001).
   ```
 
   A beast you have not skinned yet shows what similar creatures gave (the same creature type, two levels either side), or "not skinned yet".
-- **Learned from your own loot.** The game tells addons nothing about drop rates, so TipTrail notes what your skinning, fishing, mining and herb gathering give you, on every character of your account. The more you gather, the better the numbers.
+- **Learned from your own loot.** The game tells addons nothing about drop rates, so TipTrail notes the creatures you kill and what their corpses hold, and what your skinning, fishing, mining and herb gathering give you. The more you play, the better the numbers.
+- **Numbers from all characters, or one.** Everything is noted twice: for all your characters together, and for the character that looted it. **Numbers from** (on the Loot tab, or `/trail numbers all` and `/trail numbers character`) picks which the lines show.
+- **Settings for all characters, or one.** At the top of the settings window, **Settings for** picks **All characters** (the same on every character of your account, as before) or **This character**: that character keeps its own, starting as a copy of the shared ones.
 - **What is learned is kept.** Through every update of TipTrail, and `/trail reset` leaves it alone. Only **Forget** (in the window, two clicks, or `/trail forget yes`) clears it.
-- A settings window in the game's own style, with three tabs (Following, Look, Gatherer) and a box to point at to try your settings.
+- A settings window in the game's own style, with three tabs (Following, Look, Loot) and a box to point at to try your settings.
 
 ## Install
 
@@ -41,7 +52,7 @@ Made for **World of Warcraft: Forever** (interface 16001).
 
 - **Click** the minimap button for the settings; **right-click** it to turn following on or off. Drag it to move it round the minimap.
 - About five seconds after your first login, one line in chat tells you this.
-- For the Gatherer lines, pick the **Gatherer** preset (Look tab), or tick **Show what drops** (Gatherer tab). Then skin, fish, mine and pick herbs as you always do.
+- For the Gatherer lines, pick the **Gatherer** preset (Look tab), or tick **Show gatherer lines** (Loot tab). Then skin, fish, mine and pick herbs as you always do.
 
 ### Commands
 
@@ -61,34 +72,40 @@ Made for **World of Warcraft: Forever** (interface 16001).
 | `/trail look on`, `off` | Your own colors, or the game's |
 | `/trail background #rrggbb` | The background's color; `/trail background opacity <0 to 100>` its opacity |
 | `/trail border #rrggbb` | The border's color; `/trail border opacity <0 to 100>` its opacity |
+| `/trail kills on`, `off` | The kill lines under creatures: kills, corpses looted, the three most common drops |
 | `/trail gatherer on`, `off` | The gatherer lines under creatures, pools, veins and herbs |
-| `/trail learn on`, `off` | Notes what your skinning, fishing, mining and herbs give you |
+| `/trail learn on`, `off` | Notes your kills and what your corpses, skinning, fishing, mining and herbs give you |
+| `/trail numbers all`, `character` | The lines show what all your characters learned, or this character alone |
 | `/trail learned` | What has been learned so far |
-| `/trail forget` | Asks first; `/trail forget yes` clears everything learned |
+| `/trail forget` | Asks first; `/trail forget yes` clears what is shown: with Numbers from all characters, everything on every character; with this character, its own only |
+| `/trail profile all`, `character` | Settings shared by all your characters, or this character's own |
 | `/trail minimap on`, `off` | Shows or hides the minimap button |
 | `/trail status` | The current settings |
-| `/trail reset` | Every setting back to how it came (what was learned stays) |
+| `/trail reset` | Every setting back to how it came (what was learned stays; only the settings in use: this character's own, or the shared ones) |
 | `/trail debug` | What to send when something is wrong |
 | `/trail help` | The list of commands |
 
 ## How the numbers are learned
 
+- **Kills**: the combat log is closed to addons, so TipTrail notices a kill when the game says you, your pet or your group killed something, or when a corpse you may loot appears, or when you loot one. Each creature counts once.
+- **Drops**: every corpse you loot (once, however often you open it), with the items it held (coins aside). Pick Pocket, chests and containers are left out. A drop's share is out of the corpses you looted, not out of the kills: a kill whose corpse held nothing for you is counted only when the game names who died (it hides that at times), so the kills may be a few short.
 - **Skinning, mining, herbs**: you cast the gathering spell, then the loot opens. A skin is noted for that kind of creature; a vein or herb by its name, as the game names it when you cast on it.
 - **Fishing**: the game says when loot is a catch. A catch from your fishing bobber is open water (noted by zone, for later); from a fishing pool, it is noted for that pool. The pool's name is learned from what you point at while you fish it: the thing you point at last, just before the catch, is taken to be your bobber, and the others get a vote for the pool's name. Point at the pool once while you fish it and its lines show from then on.
 - A percentage is how many of your skins (or catches, or gatherings) had that item at least once. The count beside the title says how many that is out of.
-- Everything is account-wide, so all your characters learn together.
+- Everything is noted for all your characters together and for each one apart: Numbers from picks which the lines show.
 
 ## What the game allows
 
 - Tooltips are moved only by `ClearAllPoints` and `SetPoint`, after the game has put them in its corner. TipTrail never sets a tooltip's owner, shows it or hides it, so the game's own handling of tooltips (and of secret values in combat) stays as it was. A tooltip another addon places itself is left to that addon.
 - **Leatrix Plus** can move world tooltips to the cursor too (Interface > Enhance tooltip > Anchor). When both try, Leatrix Plus wins for those, and TipTrail says once how to hand them over: set that Anchor to None.
 - Only colors are changed for the look (the background and border of the tooltip's frame art), never its size, place or lines.
-- In some instances the game hides from addons who a creature is. Then no gatherer lines are added.
+- In some instances the game hides from addons who a creature is. Then no lines are added.
+- The game sometimes hides who died from addons. A kill that left you something to loot is always counted (the game never hides that a corpse has loot for you); one that left nothing is counted only when the game names it.
 - The game tells addons nothing about drop rates. Every number is from your own loot, so a creature you have skinned twice has only two skins behind its numbers (the count says so).
 
 ## Privacy
 
-TipTrail saves only its own data, account-wide, in `TipTrailDB` in your SavedVariables folder: its settings, where the minimap button sits, what your gathering gave you (item IDs and names, creature IDs and names, the names of veins, herbs and pools, counts), and the last 20 errors it met (for `/trail debug`). It sends nothing anywhere: no chat messages, no addon messages, no network.
+TipTrail saves only its own data, account-wide, in `TipTrailDB` in your SavedVariables folder: its settings, where the minimap button sits, the same again for each character that has its own (under its name and realm), what your kills and gathering gave you, for all your characters and for each one (item IDs and names, creature IDs and names, the names of veins, herbs and pools, counts), and the last 20 errors it met (for `/trail debug`). It sends nothing anywhere: no chat messages, no addon messages, no network.
 
 ## Development
 
@@ -112,7 +129,7 @@ luacheck .
 python3 tools/package.py          # dist/TipTrail-<version>.zip, the files players install
 ```
 
-**Saved data rule:** the saved variable is `TipTrailDB` and stays so. What was learned lives in `TipTrailDB.learned`, with its own layout number (`version`). A change to that layout adds a step to `MIGRATIONS` in `Learn.lua` that carries the old layout over; nothing ever clears it but Forget. A newer layout than a version knows is left untouched by that version.
+**Saved data rule:** the saved variable is `TipTrailDB` and stays so. What was learned lives in `TipTrailDB.learned` (all characters) and `TipTrailDB.characters["Name - Realm"].learned` (each character), each with its own layout number (`version`). A change to that layout adds a step to `MIGRATIONS` in `Learn.lua` that carries the old layout over; nothing ever clears it but Forget. A newer layout than a version knows is left untouched by that version.
 
 ### Builds and releases
 

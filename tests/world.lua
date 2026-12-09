@@ -584,6 +584,7 @@ M.spellNames = {
 	[2575] = "Mining", [2576] = "Mining", [3564] = "Mining", [10248] = "Mining",
 	[2366] = "Herb Gathering", [2368] = "Herb Gathering", [3570] = "Herb Gathering", [11993] = "Herb Gathering",
 	[7620] = "Fishing", [7731] = "Fishing", [7732] = "Fishing", [18248] = "Fishing",
+	[921] = "Pick Pocket",
 	[133] = "Fireball",
 }
 C_Spell = {}
@@ -699,4 +700,57 @@ function M.HoverWorld(text, anchorType)
 end
 function M.LeaveWorld()
 	M.LeaveAll()
+end
+
+-- ---------------------------------------------------------------------------
+-- Who is playing: the character's name and realm. M.character changes it for
+-- the next Boot (logging in another character); nameUnknown, nameEmpty,
+-- nameSecret and noRealm stand for a game that has not said yet.
+-- ---------------------------------------------------------------------------
+
+M.character = { name = "Testchar", realm = "Testrealm" }
+function UnitName(token)
+	assert(rawtype(token) == "string", "UnitName: a unit token")
+	if token ~= "player" then return nil end
+	local c = M.character
+	if c.nameUnknown then return nil, nil end
+	if c.nameEmpty then return "", nil end
+	if c.nameSecret then return M.Secret(c.name), nil end
+	return c.name, nil
+end
+function GetRealmName()
+	if M.character.noRealm then return "" end
+	return M.character.realm
+end
+
+-- ---------------------------------------------------------------------------
+-- Kills: PARTY_KILL(attackerGUID, targetGUID) when you, your pet or your group
+-- kill something (opts.secret: the game hides who died), and UNIT_LOOT(GUID,
+-- hasLoot) when its corpse has loot for you (opts.noLoot: it has none; the
+-- game then says nothing).
+-- ---------------------------------------------------------------------------
+
+M.playerGUID = "Player-4372-0ABCDEF0"
+function M.Kill(guid, opts)
+	opts = opts or {}
+	if not opts.noPartyKill then
+		local target = guid
+		if opts.secret then target = M.Secret(guid) end
+		M.Fire("PARTY_KILL", opts.secret and M.Secret(M.playerGUID) or M.playerGUID, target)
+	end
+	if not opts.noLoot then
+		M.Fire("UNIT_LOOT", guid, true)
+	end
+end
+-- The corpse is looted: its slots (items, and coins unless opts.noCoins), all
+-- from this corpse; then the corpse is empty (UNIT_LOOT false).
+function M.LootCorpse(guid, items, opts)
+	opts = opts or {}
+	local slots = {}
+	if not opts.noCoins then slots[#slots + 1] = { money = true, source = guid } end
+	for _, item in ipairs(items or {}) do
+		slots[#slots + 1] = { id = item.id, name = item.name or ("Item " .. item.id), qty = item.qty or 1, quality = item.quality, source = guid }
+	end
+	M.Loot({ slots = slots }, opts.keepOpen)
+	if not opts.keepOpen then M.Fire("UNIT_LOOT", guid, false) end
 end

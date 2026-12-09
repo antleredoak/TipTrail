@@ -14,7 +14,7 @@ globals = {
 -- What it reads from the game.
 read_globals = {
 	"AddonCompartmentFrame", "C_AddOns", "C_Item", "C_Map", "C_Spell", "C_Texture", "C_Timer", "ColorPickerFrame",
-	"CreateFrame", "EditModeManagerFrame", "Enum", "GameTooltip", "GameTooltip_SetDefaultAnchor", "GetCursorPosition",
+	"CreateFrame", "EditModeManagerFrame", "Enum", "GameTooltip", "GameTooltip_SetDefaultAnchor", "GetCursorPosition", "GetRealmName", "UnitName",
 	"GetLootSlotInfo", "GetLootSlotLink", "GetLootSourceInfo", "GetMinimapShape", "GetNumLootItems", "GetTime",
 	"InCombatLockdown", "IsFishingLoot", "MinimalSliderWithSteppersMixin", "Minimap", "PlaySound", "SOUNDKIT",
 	"SharedTooltip_SetBackdropStyle", "TooltipDataProcessor", "UIParent", "UISpecialFrames", "UnitCreatureType",

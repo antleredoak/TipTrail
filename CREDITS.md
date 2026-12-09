@@ -19,7 +19,7 @@ Used by name while the game runs; none of it is shipped with the addon. All of i
 
 No code was copied from these. They were read for facts about the client.
 
-- [ForeverAPI](https://github.com/zmarotrix/ForeverAPI) by Maro (MIT): which functions, events and widget methods WoW Forever has, which return secret values, which are restricted in combat, and a dump of the frames the game has at login.
+- [ForeverAPI](https://github.com/zmarotrix/ForeverAPI) by Maro (MIT): which functions, events and widget methods WoW Forever has, which return secret values, which are restricted in combat, and a dump of the frames the game has at login; and, from its recordings of the game's events, that `PARTY_KILL` often hides who died while `UNIT_LOOT` never does.
 - Blizzard's interface code, as published in [wow-ui-source](https://github.com/Gethe/wow-ui-source) (branch `forever`): how the game puts tooltips in its corner (`GameTooltip_SetDefaultAnchor`, `GameTooltip:SetWorldCursor`), how it colors them (`SharedTooltip_SetBackdropStyle`), the tooltip data processor's post-calls, the templates and atlases above.
 - The gathering spells' IDs (Skinning, Mining, Herb Gathering and Fishing, every rank) and the fishing bobber's object ID are the game's, as found in public game data. GatherMate2's use of the gathering spells' names and of the name a cast is made on was a pointer to where to look; none of its code or data is used.
 

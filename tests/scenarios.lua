@@ -1131,7 +1131,7 @@ Scenario("window: the game's newer look, three tabs", function()
 	eq(#tabs.system.tabs, 3, "three tabs")
 	eq(tabs.system.tabs[1].label, "Following", "first tab")
 	eq(tabs.system.tabs[2].label, "Look", "second tab")
-	eq(tabs.system.tabs[3].label, "Gatherer", "third tab")
+	eq(tabs.system.tabs[3].label, "Loot", "third tab")
 	eq(ns.Options.tab, 1, "Following first")
 	tabs.system.tabs[3]:Click()
 	eq(ns.Options.tab, 3, "a click on a tab shows its page")
@@ -1778,7 +1778,9 @@ Scenario("loot that is not from gathering is not noted", function()
 	M.Loot({ slots = { { id = 2318, name = "Light Leather", source = mob.guid } } })
 	eq(next(TipTrailDB.learned.mobs), nil, "nothing: a cast that failed or was interrupted")
 	M.Loot({ slots = { { money = true } } })
-	eq(next(TipTrailDB.learned.items), nil, "no items noted either")
+	-- (The corpse's own loot is noted for the kill lines: once, however often it is opened.)
+	local drops = TipTrailDB.learned.drops[600]
+	ok(drops ~= nil and drops.k == 1 and drops.n == 1, "the corpse counted once, as a kill")
 end)
 
 Scenario("each loot window counts once; the next one counts again", function()
@@ -2198,7 +2200,7 @@ Scenario("/trail learned, /trail forget asks first, /trail forget yes clears", f
 	FourWolves()
 	Fish(M.ObjectGUID(35591), { { 6291, "Raw Brilliant Smallfish" } })
 	Slash("learned")
-	ok(string.find(LastChat(), "Learned: 1 kind of creature (4 skins), open water in 1 zone (1 catch).", 1, true) ~= nil, "the summary: " .. LastChat())
+	ok(string.find(LastChat(), "Learned (all characters): 1 kind of creature (4 skins), open water in 1 zone (1 catch).", 1, true) ~= nil, "the summary: " .. LastChat())
 	Slash("forget")
 	ok(string.find(LastChat(), "/trail forget yes", 1, true) ~= nil, "asks for yes")
 	eq(TipTrailDB.learned.mobs[1131].n, 4, "nothing forgotten")
@@ -2222,14 +2224,14 @@ Scenario("/trail status and /trail debug", function()
 	Slash("preset gatherer")
 	Slash("status")
 	ok(ChatCount("Preset: Gatherer. Own colors: |cff40ff40on|r (background #0d140a at 92%, border #8fbd5c at 100%)") == 1, "status: the look")
-	ok(ChatCount("Gatherer lines: |cff40ff40on|r; learning from your loot: |cff40ff40on|r. Learned: 1 kind of creature (4 skins).") == 1, "status: the gatherer")
+	ok(ChatCount("Kill lines: |cff40ff40on|r; gatherer lines: |cff40ff40on|r; learning from your loot: |cff40ff40on|r; numbers from all characters. Learned (all characters): 1 kind of creature (4 skins).") == 1, "status: the gatherer")
 	M.HoverObject("Oily Blackmouth School", M.ObjectGUID(180682))
 	Slash("debug")
 	ok(ChatCount("debug, version " .. TOC_VERSION) == 1, "version")
 	ok(ChatCount("Look: preset gatherer, own colors on, 4 of 4 tooltips colored now (4 of 4 found), style hook on") == 1, "the look")
-	ok(ChatCount("Gatherer: lines on") == 1, "the gatherer")
+	ok(ChatCount("Gatherer: gatherer lines on, kill lines on") == 1, "the gatherer")
 	ok(ChatCount("hooked by processor. Last world object: \"Oily Blackmouth School\" #180682 (with GUID).") == 1, "the last world object")
-	ok(ChatCount("Spells: Skinning \"Skinning\", Mining \"Mining\", Herb Gathering \"Herb Gathering\", Fishing \"Fishing\".") == 1, "the spells found")
+	ok(ChatCount("Spells: Skinning \"Skinning\", Mining \"Mining\", Herb Gathering \"Herb Gathering\", Fishing \"Fishing\", Pick Pocket \"Pick Pocket\".") == 1, "the spells found")
 	ok(ChatCount("Last noted: skin, creature 1131") == 1, "the last loot noted")
 	ok(ChatCount("Pointed at lately: Oily Blackmouth School #180682.") == 1, "what was pointed at")
 	ok(ChatCount("No errors logged.") == 1, "errors")
@@ -2320,6 +2322,452 @@ end)
 -- the gatherer lines show only when on, and every loot from gathering is
 -- counted once, matched against a count kept here.
 
+-- ---------------------------------------------------------------------------
+-- Kills and drops
+-- ---------------------------------------------------------------------------
+
+local ME = "Testchar - Testrealm"
+local CLOTH = { id = 2589, name = "Linen Cloth", quality = 1 }
+local PELT = { id = 4865, name = "Ruined Pelt", quality = 0 }
+local BELT = { id = 2213, name = "Worn Mail Belt", quality = 2 }
+local RING = { id = 5001, name = "Sapphire Ring", quality = 3 }
+
+-- A wolf killed, and (unless opts.noLootWindow) its corpse looted with these items.
+local function KillAndLoot(mob, items, opts)
+	opts = opts or {}
+	M.Kill(mob.guid, opts)
+	if not opts.noLootWindow and not opts.noLoot then
+		M.LootCorpse(mob.guid, items, opts)
+	end
+end
+
+local function Drops(id, pool)
+	return (pool or TipTrailDB.learned).drops[id]
+end
+
+Scenario("kills: each kill counted once, from PARTY_KILL, UNIT_LOOT or the loot window", function()
+	local ns = Boot()
+	local mob = Mob(299, "Young Wolf", 5, 1)
+	M.Kill(mob.guid)
+	eq(Drops(299).k, 1, "a kill counted")
+	eq(Drops(299).n, 0, "not looted yet")
+	M.Fire("UNIT_LOOT", mob.guid, true)
+	M.Fire("PARTY_KILL", M.playerGUID, mob.guid)
+	eq(Drops(299).k, 1, "the same corpse again: once")
+	M.LootCorpse(mob.guid, { CLOTH })
+	M.LootCorpse(mob.guid, { CLOTH })
+	eq(Drops(299).n, 1, "looted once, however often it is opened")
+	eq(Drops(299).items[2589], 1, "the cloth once")
+	-- The game hides who died: UNIT_LOOT still tells.
+	KillAndLoot(Mob(299), { CLOTH }, { secret = true })
+	eq(Drops(299).k, 2, "a hidden kill with loot: counted")
+	-- Hidden, and nothing to loot: the game says nothing usable.
+	M.Kill(Mob(299).guid, { secret = true, noLoot = true })
+	eq(Drops(299).k, 2, "a hidden kill with nothing to loot: not counted")
+	-- Not hidden, nothing to loot: counted.
+	M.Kill(Mob(299).guid, { noLoot = true })
+	eq(Drops(299).k, 3, "a kill with nothing to loot: counted")
+	eq(Drops(299).n, 2, "and not looted")
+	-- Only a loot window (the events missed): counted and looted.
+	M.LootCorpse(Mob(299).guid, { PELT })
+	eq(Drops(299).k, 4, "a corpse looted counts as a kill")
+	eq(Drops(299).n, 3, "and as looted")
+	-- A corpse with coins only is looted too.
+	KillAndLoot(Mob(299), {})
+	eq(Drops(299).n, 4, "coins only: looted")
+	ok(Drops(299).n <= Drops(299).k, "never more looted than killed")
+	-- Not creatures; not loot for you; a hidden UNIT_LOOT: nothing, no error.
+	M.Fire("PARTY_KILL", M.playerGUID, M.playerGUID)
+	M.Fire("PARTY_KILL", M.playerGUID, M.ObjectGUID(1000))
+	M.Fire("UNIT_LOOT", Mob(300).guid, false)
+	M.Fire("UNIT_LOOT", M.Secret(Mob(301).guid), true)
+	M.Fire("UNIT_LOOT", Mob(302).guid, M.Secret(true))
+	M.Fire("PARTY_KILL", nil, nil)
+	eq(Drops(300), nil, "UNIT_LOOT without loot: nothing")
+	eq(Drops(301), nil, "a secret GUID: nothing")
+	eq(Drops(302), nil, "a secret answer: nothing")
+	-- Learning off: nothing.
+	Slash("learn off")
+	KillAndLoot(Mob(299), { CLOTH })
+	eq(Drops(299).k, 5, "learning off: not counted")
+	Slash("learn on")
+	Slash("debug")
+	ok(ChatCount("Kills this session: 5 (noticed by PARTY_KILL 3, UNIT_LOOT 1, a loot window 1; PARTY_KILL hidden 2).") == 1,
+		"debug says how kills were noticed")
+end)
+
+Scenario("kills: pick pocket, gathering, chests and containers are not a corpse's drops", function()
+	local ns = Boot()
+	local mob = Mob(476, "Kobold Tunneler", 8, 7)
+	M.CastSent(921, "Kobold Tunneler")
+	Wait(1)
+	M.Loot({ slots = { { id = 5001, name = "Sapphire Ring", quality = 3, source = mob.guid } } })
+	eq(Drops(476), nil, "pick pocket: not a kill, not a drop")
+	eq(next(TipTrailDB.learned.nodes), nil, "nor anything gathered")
+	KillAndLoot(mob, { CLOTH })
+	eq(Drops(476).k, 1, "then killed")
+	Skin(mob, { LEATHER })
+	eq(Drops(476).n, 1, "skinning it adds nothing to its drops")
+	eq(TipTrailDB.learned.mobs[476].n, 1, "but counts as a skin")
+	M.Loot({ slots = { { id = 2589, name = "Linen Cloth", source = M.ObjectGUID(2843) } } })
+	M.Loot({ slots = { { id = 2589, name = "Linen Cloth", source = "Item-4372-0-4000000000000001" } } })
+	local n = 0
+	for _ in pairs(TipTrailDB.learned.drops) do n = n + 1 end
+	eq(n, 1, "a chest or a container: nothing")
+	-- A skin while learning is off, then a corpse looted soon after with it on:
+	-- the corpse's own loot, not a skin (found by the soak).
+	Slash("learn off")
+	Skin(Mob(1131, "Young Wolf", 12, 1), { LEATHER })
+	Slash("learn on")
+	KillAndLoot(Mob(299), { CLOTH })
+	eq(TipTrailDB.learned.mobs[299], nil, "not taken for a skin")
+	eq(Drops(299).n, 1, "a corpse looted")
+end)
+
+Scenario("kills: the tooltip lines: kills, looted, the three most common drops in their quality colors", function()
+	local ns = Boot()
+	local function Wolf() return Mob(299, "Young Wolf", 5, 1) end
+	KillAndLoot(Wolf(), { PELT, CLOTH, RING })
+	KillAndLoot(Wolf(), { PELT, CLOTH })
+	KillAndLoot(Wolf(), { PELT, BELT })
+	KillAndLoot(Wolf(), { PELT })
+	M.Kill(Wolf().guid, { noLoot = true })
+	M.HoverMob(Wolf())
+	local d = Doubles()
+	eq(#d, 4, "a title and three items")
+	eq(d[1].left, "Kills", "the title")
+	eq(d[1].right, "5, 4 looted", "killed 5 times, 4 looted")
+	ok(string.find(d[2].left, "Ruined Pelt", 1, true) ~= nil, "the most common first: " .. tostring(d[2].left))
+	eq(d[2].right, "100%", "on every corpse looted")
+	ok(string.find(d[3].left, "Linen Cloth", 1, true) ~= nil, "then the cloth")
+	eq(d[3].right, "50%", "on half")
+	ok(string.find(d[4].left, "Worn Mail Belt", 1, true) ~= nil, "a tie: the lower item ID first")
+	eq(d[4].right, "25%", "on a quarter")
+	ok(string.find(Tooltip(), "Sapphire Ring", 1, true) == nil, "only three")
+	local colors = { [2] = { 0.62, 0.62, 0.62 }, [3] = { 1, 1, 1 }, [4] = { 0.12, 1, 0 } }
+	for i, c in pairs(colors) do
+		for j = 1, 3 do
+			near(d[i].lcolor[j], c[j], 1e-6, "line " .. i .. ": the name in its quality color")
+			near(d[i].rcolor[j], c[j], 1e-6, "line " .. i .. ": the share in the same color")
+		end
+	end
+	-- Never looted: the count only.
+	local bear = Mob(1186, "Elder Black Bear", 14, 1)
+	M.Kill(bear.guid, { noLoot = true })
+	M.Kill(Mob(1186).guid, { noLoot = true })
+	M.HoverMob(bear)
+	d = Doubles()
+	eq(#d, 1, "killed but never looted: the title only")
+	eq(d[1].right, "2, none looted", "says so")
+	-- A creature never killed: nothing.
+	M.HoverMob(Mob(1200, "Kobold Miner", 6, 7))
+	eq(#Doubles(), 0, "never killed: no lines")
+	-- Off: nothing; the gatherer lines alone.
+	Slash("kills off")
+	M.HoverMob(Wolf())
+	eq(#Doubles(), 0, "kills off: no lines")
+	ok(string.find(LastChat(), "kill lines: |cffff4040off|r", 1, true) ~= nil, "said")
+	Slash("kills on")
+	Slash("gatherer on")
+	Skin(Wolf(), { LEATHER })
+	M.HoverMob(Wolf())
+	d = Doubles()
+	eq(d[1].left, "Kills", "both: the kills first")
+	eq(d[5].left, "Skinning", "then what it skins for")
+	for j = 1, 3 do
+		near(d[6].rcolor[j], d[6].lcolor[j], 1e-6, "the gatherer lines' shares in the item's color too")
+	end
+	Slash("kills off")
+	M.HoverMob(Wolf())
+	eq(Doubles()[1].left, "Skinning", "kills off: the gatherer lines alone")
+	Slash("kills")
+	ok(string.find(LastChat(), "/trail kills on", 1, true) ~= nil, "no word: says how")
+	-- Hidden identity: no lines, no error.
+	Slash("kills on")
+	local hidden = Wolf()
+	hidden.secretGUID = true
+	M.HoverMob(hidden)
+	eq(#Doubles(), 0, "a hidden creature: nothing")
+end)
+
+Scenario("kills: saved data repaired, and an older file's learned data kept", function()
+	local ns = Boot({ db = { learned = { version = 1, mobs = { [1131] = { n = 2, items = { [2318] = 2 }, qty = { [2318] = 2 } } }, drops = {
+		[299] = { k = 5, n = 9, items = { [2589] = 12, [0] = 1, [4865] = "x" }, qty = { [2589] = 1 } },
+		[300] = { k = 0, n = 1 },
+		[301] = "x",
+		["Wolf"] = { k = 2, n = 1 },
+		[302] = { k = 3, n = 0 / 0, items = { [2589] = 1 } },
+		[303] = { k = 2.7, n = -1, name = 5 },
+	} } } })
+	local d = TipTrailDB.learned.drops
+	eq(d[299].n, 5, "never more looted than killed")
+	eq(d[299].items[2589], 5, "an item on at most every corpse looted")
+	eq(d[299].qty[2589], 5, "and at least that many")
+	eq(d[299].items[0], nil, "item 0 dropped")
+	eq(d[299].items[4865], nil, "not a count: dropped")
+	eq(d[300], nil, "never killed: dropped")
+	eq(d[301], nil, "not a record: dropped")
+	eq(d.Wolf, nil, "not an ID: dropped")
+	eq(d[302].n, 0, "NaN looted: none")
+	eq(next(d[302].items), nil, "and no items then")
+	eq(d[303].k, 2, "whole kills")
+	eq(d[303].n, 0, "never below none")
+	eq(d[303].name, nil, "a name that is not text: dropped")
+	eq(TipTrailDB.learned.mobs[1131].n, 2, "the skins kept")
+	-- 1.0.0's file: no drops at all.
+	ns = Boot({ db = { learned = { version = 1, mobs = { [1131] = { n = 2, items = { [2318] = 2 }, qty = { [2318] = 2 } } } } } })
+	eq(type(TipTrailDB.learned.drops), "table", "an older file: an empty list of kills")
+	eq(TipTrailDB.learned.mobs[1131].n, 2, "its skins kept")
+end)
+
+-- ---------------------------------------------------------------------------
+-- Numbers from all characters, or this character; settings for all, or one
+-- ---------------------------------------------------------------------------
+
+local function Login(name)
+	M.character = { name = name or "Testchar", realm = "Testrealm" }
+end
+
+Scenario("characters: every loot noted for all characters and for this one; Numbers from picks which", function()
+	Login()
+	local ns = Boot({ db = { welcomed = true } })
+	local mine = TipTrailDB.characters[ME].learned
+	ok(mine ~= nil, "this character's own numbers kept apart")
+	KillAndLoot(Mob(299), { CLOTH })
+	eq(Drops(299).k, 1, "all characters: 1")
+	eq(Drops(299, mine).k, 1, "this character: 1")
+	FourWolves()
+	eq(mine.mobs[1131].n, 4, "skins in its own too")
+	-- Another character kills two.
+	Login("Alt")
+	ns = Boot({ db = TipTrailDB })
+	KillAndLoot(Mob(299), { CLOTH })
+	KillAndLoot(Mob(299), {})
+	eq(Drops(299).k, 3, "all characters: 3")
+	eq(Drops(299, TipTrailDB.characters["Alt - Testrealm"].learned).k, 2, "the other character: 2")
+	eq(Drops(299, mine).k, 1, "the first character's own: still 1")
+	M.HoverMob(Mob(299))
+	eq(Doubles()[1].right, "3, 3 looted", "Numbers from all characters: 3")
+	Slash("numbers character")
+	eq(ns.settings.lootFrom, "character", "saved")
+	ok(string.find(LastChat(), "this character learned", 1, true) ~= nil, "said")
+	M.HoverMob(Mob(299))
+	eq(Doubles()[1].right, "2, 2 looted", "this character: 2")
+	eq(Doubles()[2].right, "50%", "its own shares")
+	Slash("learned")
+	ok(string.find(LastChat(), "Learned (this character): 1 kind of creature killed (2 kills, 2 looted)", 1, true) ~= nil,
+		"the summary says whose: " .. LastChat())
+	-- The window: Numbers from, and the counts follow.
+	local controls = Window(ns)
+	local _, learnedRows = ns.Options.Rows()
+	eq(learnedRows.drops.value.text, "1 kind, 2 kills, 2 looted", "the window's count: this character's")
+	M.PickMenu(controls.lootFrom, "All characters")
+	eq(ns.settings.lootFrom, "all", "the window's choice")
+	eq(learnedRows.drops.value.text, "1 kind, 3 kills, 3 looted", "all characters' count at once")
+	eq(learnedRows.mobs.value.text, "1 kind, 4 skins", "and the skins")
+	Slash("from mine")
+	eq(ns.settings.lootFrom, "character", "from works too")
+	Slash("numbers maybe")
+	ok(string.find(LastChat(), "/trail numbers all", 1, true) ~= nil, "a refusal says what to type")
+	eq(ns.settings.lootFrom, "character", "and changes nothing")
+	-- Forget this character's: the rest stays.
+	Slash("forget")
+	ok(string.find(LastChat(), "To forget what this character learned", 1, true) ~= nil, "asks first, saying whose")
+	Slash("forget yes")
+	eq(next(TipTrailDB.characters["Alt - Testrealm"].learned.drops), nil, "this character's forgotten")
+	eq(Drops(299).k, 3, "all characters' kept")
+	eq(Drops(299, mine).k, 1, "the other character's kept")
+	-- Forget all characters': everything, every character's own too.
+	Slash("numbers all")
+	Slash("forget yes")
+	ok(string.find(LastChat(), "on every character", 1, true) ~= nil, "says so")
+	eq(next(TipTrailDB.learned.drops), nil, "all characters' forgotten")
+	eq(next(mine.drops), nil, "every character's own too")
+	eq(next(mine.mobs), nil, "skins too")
+	Login()
+end)
+
+Scenario("characters: settings for all characters, or this character's own", function()
+	Login()
+	local ns = Boot({ db = { welcomed = true } })
+	eq(ns.OwnSettings(), false, "shared by default")
+	Slash("glide")
+	Slash("profile character")
+	eq(ns.OwnSettings(), true, "own")
+	local entry = TipTrailDB.characters[ME]
+	eq(entry.settings.mode, "glide", "started as a copy")
+	ok(entry.settings.background ~= TipTrailDB.settings.background, "a copy of the colors, not the same table")
+	Slash("stick")
+	Slash("background #ff0000")
+	Slash("kills off")
+	eq(TipTrailDB.settings.mode, "glide", "the shared ones keep theirs")
+	eq(TipTrailDB.settings.kills, true, "and their kill lines")
+	near(TipTrailDB.settings.background[1], 0.02, 1e-6, "and their colors")
+	ns = Boot({ db = TipTrailDB })
+	eq(ns.OwnSettings(), true, "own after a reload")
+	eq(ns.settings.mode, "stick", "its own")
+	Login("Alt")
+	ns = Boot({ db = TipTrailDB })
+	eq(ns.OwnSettings(), false, "another character: shared")
+	eq(ns.settings.mode, "glide", "the shared ones")
+	eq(TipTrailDB.characters["Alt - Testrealm"].own, nil, "its entry holds only its numbers")
+	Login()
+	ns = Boot({ db = TipTrailDB })
+	Slash("profile all")
+	eq(ns.settings.mode, "glide", "shared again")
+	eq(TipTrailDB.characters[ME].settings.mode, "stick", "its own kept")
+	ok(string.find(LastChat(), "Its own are kept", 1, true) ~= nil, "says so")
+	Slash("profile character")
+	eq(ns.settings.mode, "stick", "taken again: the kept ones")
+	-- The minimap button follows.
+	Slash("minimap off")
+	eq(TipTrailMinimapButton:IsShown(), false, "own: hidden")
+	Slash("profile all")
+	eq(TipTrailMinimapButton:IsShown(), true, "shared: shown")
+	ok(ns.button.settings == TipTrailDB.minimap, "the shared place")
+	-- Reset: only the ones in use.
+	Slash("profile character")
+	Slash("reset")
+	eq(ns.settings.mode, "stick", "its own back to how they came")
+	eq(TipTrailDB.settings.mode, "glide", "the shared ones untouched")
+	ok(string.find(LastChat(), "This character's own settings", 1, true) ~= nil, "says whose")
+	-- The slash command's words and refusals.
+	for _, words in ipairs({ "all characters", "shared", "ALL" }) do
+		Slash("profile character")
+		Slash("profile " .. words)
+		eq(ns.OwnSettings(), false, "\"" .. words .. "\": shared")
+	end
+	for _, words in ipairs({ "this character", "me", "own" }) do
+		Slash("profile all")
+		Slash("profile " .. words)
+		eq(ns.OwnSettings(), true, "\"" .. words .. "\": own")
+	end
+	Slash("profile maybe|cffff0000")
+	ok(string.find(LastChat(), "/trail profile all", 1, true) ~= nil, "a refusal says what to type")
+	ok(string.find(LastChat(), "|cffff0000", 1, true) == nil, "the typed text is not echoed raw")
+	local before = ChatCount("Settings: this character's own (" .. ME .. ").")
+	Slash("status")
+	eq(ChatCount("Settings: this character's own (" .. ME .. ")."), before + 1, "status says whose")
+	Slash("debug")
+	ok(ChatCount("1 with their own settings") >= 1, "debug counts them")
+	Slash("help")
+	ok(ChatCount("/trail profile all") >= 1 and ChatCount("/trail numbers all") >= 1 and ChatCount("/trail kills on") >= 1, "help lists them")
+end)
+
+Scenario("characters: the name not known yet", function()
+	Login()
+	M.character.nameUnknown = true
+	local ns = Boot({ db = { welcomed = true, settings = { mode = "glide", lootFrom = "character" }, characters = {
+		[ME] = { own = true, settings = { mode = "stay", lootFrom = "character" } } } } })
+	eq(ns.OwnSettings(), false, "the shared ones until the game says who is playing")
+	ok(string.find(ns.Learn.Summary(), "has not said who is playing", 1, true) ~= nil, "nothing to show for this character yet")
+	KillAndLoot(Mob(299), { CLOTH })
+	eq(Drops(299).k, 1, "noted for all characters meanwhile")
+	M.HoverMob(Mob(299))
+	eq(#Doubles(), 0, "no numbers of this character's to show")
+	Slash("profile character")
+	ok(string.find(LastChat(), "has not said this character's name yet", 1, true) ~= nil, "a refusal says why")
+	M.character.nameUnknown = nil
+	Wait(3)
+	eq(ns.OwnSettings(), true, "a moment later: its own")
+	eq(ns.settings.mode, "stay", "its own setting")
+	ok(TipTrailDB.characters[ME].learned ~= nil, "its own numbers from now on")
+	KillAndLoot(Mob(299), { CLOTH })
+	M.HoverMob(Mob(299))
+	eq(Doubles()[1].right, "1, 1 looted", "this character's: the one since")
+	-- Not known at load, known at login: at once.
+	Login()
+	M.character.nameUnknown = true
+	TipTrailDB = { welcomed = true, characters = { [ME] = { own = true, settings = { mode = "stay" } } } }
+	ns = M.LoadAddon(ADDON_NAME, ADDON_FILES)
+	M.Fire("ADDON_LOADED", ADDON_NAME)
+	eq(ns.OwnSettings(), false, "at load: shared")
+	M.character.nameUnknown = nil
+	M.Fire("PLAYER_LOGIN")
+	eq(ns.OwnSettings(), true, "at login: its own, at once")
+	-- Secret, empty, no realm: not known, nothing saved under a wrong name.
+	for _, how in ipairs({ "nameSecret", "nameEmpty", "noRealm" }) do
+		Login()
+		M.character[how] = true
+		ns = Boot({ db = { welcomed = true } })
+		Slash("profile character")
+		eq(ns.OwnSettings(), false, how .. ": refused")
+		eq(next(TipTrailDB.characters), nil, how .. ": nothing saved")
+	end
+	Login()
+end)
+
+Scenario("characters: saved data repaired", function()
+	Login()
+	local ns = Boot({ db = { welcomed = true, characters = "x" } })
+	eq(type(TipTrailDB.characters), "table", "not a table: made again")
+	ns = Boot({ db = { welcomed = true, settings = { mode = "glide" }, characters = {
+		[5] = { own = true },
+		[""] = { own = true },
+		["A - R"] = "x",
+		["B - R"] = { own = 1, minimap = { angle = 3 } },
+		[ME] = { own = true, future = { 1 } },
+		["D - R"] = { own = true, settings = { mode = "odd", distance = 500, background = { 2, 0, 0 } }, minimap = { angle = 0 / 0 } },
+		["E - R"] = { learned = { drops = { [299] = { k = 2, n = 1 } } } },
+	} } })
+	local c = TipTrailDB.characters
+	eq(c[5], nil, "a key that is not a name: dropped")
+	eq(c[""], nil, "an empty name: dropped")
+	eq(c["A - R"], nil, "not a table: dropped")
+	eq(c["B - R"], nil, "not own, nothing else: dropped")
+	eq(c[ME].future[1], 1, "keys a later version knows: left alone")
+	eq(c[ME].settings.mode, "glide", "own but lost: a copy of the shared ones")
+	eq(ns.OwnSettings(), true, "and in use")
+	local d = c["D - R"]
+	eq(d.settings.mode, "stick", "not a choice: the default")
+	eq(d.settings.distance, 80, "clamped")
+	eq(d.settings.background[4], 0.92, "a broken color: the default")
+	eq(d.minimap.angle, 145, "NaN angle: the default")
+	eq(c["E - R"].learned.drops[299].k, 2, "another character's numbers kept")
+end)
+
+Scenario("characters: Settings for in the window, and its strip", function()
+	Login()
+	local ns = Boot({ db = { welcomed = true } })
+	local controls, buttons = Window(ns)
+	eq(controls.profile.text, "All characters", "shows All characters")
+	eq(ns.Options.Texts().profile:GetText(), "Settings for", "its name")
+	M.PickMenu(controls.profile, "This character")
+	eq(ns.OwnSettings(), true, "picking This character gives it its own")
+	eq(controls.profile.text, "This character", "and says so")
+	M.PickMenu(controls.mode, "Glide")
+	eq(TipTrailDB.characters[ME].settings.mode, "glide", "the window changes its own")
+	eq(TipTrailDB.settings.mode, "stick", "not the shared ones")
+	M.PickMenu(controls.profile, "All characters")
+	eq(controls.mode.text, "Stick", "back to the shared ones: the window follows at once")
+	eq(controls.profile.text, "All characters", "and says so")
+	buttons.profileHover:GetScript("OnEnter")(buttons.profileHover)
+	ok(string.find(Tooltip(), ME, 1, true) ~= nil, "the tooltip names the character")
+	buttons.profileHover:GetScript("OnLeave")(buttons.profileHover)
+	controls.enabled:GetScript("OnEnter")(controls.enabled)
+	ok(string.find(Tooltip(), "Right-click the minimap button does the same", 1, true) ~= nil, "the switch's tooltip has the hint")
+	controls.enabled:GetScript("OnLeave")(controls.enabled)
+	-- The try box shows sample kill lines in their colors.
+	buttons.try:GetScript("OnEnter")(buttons.try)
+	local d = Doubles()
+	eq(d[1] and d[1].left, "Kills", "a sample of the kill lines")
+	ok(d[4] and string.find(d[4].left, "Worn Mail Belt", 1, true) ~= nil, "with an uncommon item")
+	near(d[4].rcolor[1], 0.12, 1e-6, "in green")
+	buttons.try:GetScript("OnLeave")(buttons.try)
+	-- An older client.
+	ns = Boot({ db = { welcomed = true }, before = M.UseLegacyClient })
+	controls = Window(ns)
+	eq(controls.profile:GetText(), "All characters", "older client: a button")
+	controls.profile:Click()
+	eq(ns.OwnSettings(), true, "a click: its own")
+	eq(controls.profile:GetText(), "This character", "says so")
+	controls.profile:Click()
+	eq(ns.OwnSettings(), false, "another click: shared")
+	controls.profile:Click()
+	controls.lootFrom:Click()
+	eq(ns.settings.lootFrom, "character", "Numbers from steps through too")
+end)
+
 Scenario("soak: random use, checked every frame", function()
 	local ns = Boot()
 	local seed = SOAK_SEED
@@ -2328,7 +2776,8 @@ Scenario("soak: random use, checked every frame", function()
 		return (math.floor(seed / 65536) % n) + 1 -- the high bits: the low ones of this generator repeat
 	end
 	local frames = { UIFrame("A"), UIFrame("B"), UIFrame("C") }
-	local s = TipTrailDB.settings
+	local s = ns.settings -- the settings in use (shared, or this character's own: switched every 97 steps)
+	local killed, looted = 0, 0 -- wolves killed and looted while learning was on
 	local fixed -- where "stay" should hold, in pixels
 	local lastOwner
 	local skins = 0 -- wolves skinned while learning was on
@@ -2340,7 +2789,14 @@ Scenario("soak: random use, checked every frame", function()
 	end
 	local presets = { "default", "gatherer", "dark", "glass" }
 	for step = 1, SOAK_STEPS do
-		local r = rand(110)
+		if step % 97 == 0 then
+			-- Settings for all characters or this character's own, outside the random walk.
+			ns.SetOwnSettings(not ns.OwnSettings())
+			s = ns.settings
+			fixed = { M.cursorX, M.cursorY }
+			stale = stale or #Doubles() > 0
+		end
+		local r = rand(116)
 		if r <= 30 then
 			M.MoveCursor(rand(1920) - 1, rand(1080) - 1)
 		elseif r <= 38 then
@@ -2415,6 +2871,20 @@ Scenario("soak: random use, checked every frame", function()
 			local wasOn = s.learn
 			Skin(Mob(1131, "Young Wolf", 12, 1), rand(2) == 1 and { LEATHER } or { LEATHER, HIDE }, { wait = 0.5 })
 			if wasOn then skins = skins + 1 end
+		elseif r <= 113 then
+			-- A wolf killed: the game may hide who died, the corpse may hold nothing, it may not be looted.
+			local mob = Mob(1131, "Young Wolf", 12, 1)
+			local secret, noLoot, on = rand(4) == 1, rand(3) == 1, s.learn
+			M.Kill(mob.guid, { secret = secret, noLoot = noLoot })
+			local counted = on and (not secret or not noLoot)
+			if not noLoot and rand(4) > 1 then
+				M.LootCorpse(mob.guid, rand(2) == 1 and { { id = 2589, name = "Linen Cloth", quality = 1 } } or {})
+				if on then looted = looted + 1 end
+			end
+			if counted then killed = killed + 1 end
+		else
+			ns.SetFlag("kills", rand(2) == 1)
+			stale = stale or #Doubles() > 0
 		end
 		local before = { At() }
 		M.Frame(rand(40) / 1000)
@@ -2470,12 +2940,17 @@ Scenario("soak: random use, checked every frame", function()
 		end
 		if special then seen.special = seen.special + 1 elseif s.styled then seen.styled = seen.styled + 1 else seen.plain = seen.plain + 1 end
 		count = count + 1
-		-- The gatherer lines: only while on (on a tooltip that shows)
+		-- The lines: only while on (on a tooltip that shows)
 		local lines = GameTooltip:IsShown() and #Doubles() or 0
 		if lines > 0 then
 			seen.lines = seen.lines + 1
-			if not s.gatherer and not stale then
-				fail("step " .. step .. ": gatherer lines while they are off")
+			if not s.gatherer and not s.kills and not stale then
+				fail("step " .. step .. ": lines while they are off")
+				break
+			end
+			local first = Doubles()[1].left
+			if not stale and ((first == "Kills" and not s.kills) or (first == "Skinning" and not s.gatherer)) then
+				fail("step " .. step .. ": " .. first .. " lines while they are off")
 				break
 			end
 		end
@@ -2487,6 +2962,11 @@ Scenario("soak: random use, checked every frame", function()
 	end
 	local rec = TipTrailDB.learned.mobs[1131]
 	eq(rec and rec.n or 0, skins, "every skin while learning was on counted once")
+	for whose, pool in pairs({ all = TipTrailDB.learned, character = TipTrailDB.characters[ME].learned }) do
+		local drops = pool.drops[1131]
+		eq(drops and drops.k or 0, killed, whose .. ": every kill counted once, but those the game hid with nothing to loot")
+		eq(drops and drops.n or 0, looted, whose .. ": every corpse looted counted once")
+	end
 	SOAK_SEEN = seen
 	for key, n in pairs(seen) do
 		ok(n >= SOAK_STEPS / 200, "the soak visits " .. key .. " often enough (" .. n .. ")")
